@@ -18,6 +18,8 @@ interface DevicePreset {
 }
 
 interface SystemConfig {
+    autoCodeRefresh?: AutoCodeRefreshConfig;
+    autoStartAccounts?: boolean;
     serverUrl: string;
     clientVersion: string;
     clientVersionUpdatedAt?: number;
@@ -29,7 +31,15 @@ interface SystemConfig {
     deviceInfo: DeviceInfo;
 }
 
+interface AutoCodeRefreshConfig {
+    /** 掉线重登：账号掉线后等待一段时间自动续期并重登。 */
+    offlineEnabled: boolean;
+    offlineDelaySeconds: number;
+}
+
 interface RuntimeConfig extends SystemConfig {
+    autoCodeRefresh?: AutoCodeRefreshConfig;
+    autoStartAccounts?: boolean;
     heartbeatInterval: number;
     farmCheckInterval: number;
     friendCheckInterval: number;
@@ -329,9 +339,12 @@ const DEFAULT_SYSTEM_CONFIG: SystemConfig = {
     os: DEFAULT_DEVICE_INFO.os,
     timeZone: DEFAULT_TIME_ZONE,
     deviceInfo: { ...DEFAULT_DEVICE_INFO },
+    autoCodeRefresh: { offlineEnabled: true, offlineDelaySeconds: 60 },
+    autoStartAccounts: true,
 };
 
 const CONFIG: RuntimeConfig = {
+    autoCodeRefresh: { ...DEFAULT_SYSTEM_CONFIG.autoCodeRefresh },
     serverUrl: DEFAULT_SYSTEM_CONFIG.serverUrl,
     clientVersion: DEFAULT_CLIENT_VERSION,
     clientVersionUpdatedAt: DEFAULT_CLIENT_VERSION_UPDATED_AT,
@@ -397,6 +410,7 @@ function updateRuntimeConfig(newConfig: Partial<SystemConfig>): void {
     }
     if (newConfig.deviceInfo) {
         CONFIG.deviceInfo = normalizeDeviceInfo(newConfig.deviceInfo);
+        CONFIG.autoCodeRefresh = normalizeAutoCodeRefresh(newConfig.autoCodeRefresh);
         // 同步 os 与 clientVersion 到顶层
         CONFIG.os = CONFIG.deviceInfo.os;
         CONFIG.clientVersion = CONFIG.deviceInfo.clientVersion;
@@ -429,6 +443,16 @@ function getDevicePresets(): DevicePreset[] {
 }
 
 /** 每个账号固定用一台不同设备：按账号 ID 选预设，再随机化 deviceId，保证不重复。 */
+function normalizeAutoCodeRefresh(input: unknown): AutoCodeRefreshConfig {
+    const src: any = (input && typeof input === 'object') ? input : {};
+    const delay = Number(src.offlineDelaySeconds);
+    const hasFlag = src.offlineEnabled !== undefined && src.offlineEnabled !== null;
+    return {
+        offlineEnabled: hasFlag ? src.offlineEnabled === true : true,
+        offlineDelaySeconds: Number.isFinite(delay) ? Math.max(1, Math.min(86400, Math.round(delay))) : 60,
+    };
+}
+
 function generateRandomDeviceInfo(accountId: unknown): DeviceInfo {
     const id = String(accountId || '').trim() || '0';
     const digest = crypto.createHash('sha256').update(id).digest();
@@ -472,6 +496,8 @@ module.exports = {
     getDefaultSystemConfig,
     getDevicePresets,
     normalizeDeviceInfo,
+    normalizeAutoCodeRefresh,
+    DEFAULT_AUTO_CODE_REFRESH: DEFAULT_SYSTEM_CONFIG.autoCodeRefresh,
     generateRandomDeviceInfo,
     getTimeZoneOptions,
     normalizeTimeZone,
