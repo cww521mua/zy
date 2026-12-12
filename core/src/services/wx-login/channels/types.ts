@@ -9,9 +9,9 @@ import type { CookieJar } from './http';
  * 然后在 registry.ts 的 CHANNELS / CHANNEL_ORDER 各加一行即可，
  * service / 路由 / 前端都不需要改动。
  */
-export type ChannelId = 'gameassist' | 'ldplayer' | 'appstore';
+export type ChannelId = 'appstore' | 'gameassist' | 'qbbrowser' | 'ldplayer' | 'pcmgr';
 
-export const CHANNEL_IDS: ChannelId[] = ['gameassist', 'ldplayer', 'appstore'];
+export const CHANNEL_IDS: ChannelId[] = ['appstore', 'gameassist', 'qbbrowser', 'ldplayer', 'pcmgr'];
 
 /** 渠道兑换出的可持久化凭据。loginBuffer 之后统一交给原生协议层换游戏 Code。 */
 export interface ChannelCredential {

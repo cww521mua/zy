@@ -50,6 +50,19 @@ const DEFAULT_LOGIN_SETTINGS: LoginSettings = {
     qqQrLogin: true,
     napCatEndpoint: '',
     napCatSignature: '',
+    qqCaptureEnabled: false,
+    qqCaptureApiUrl: '',
+    announcementEnabled: false,
+    announcementContent: '',
+    qqGroupEnabled: false,
+    qqGroup: '',
+    qqGroupLink: '',
+    wxKickoutRelogin: {
+        enabled: true,
+        delayMinutes: 0,
+        dailyLimit: 0,
+        validUntil: '',
+    },
 };
 
 const DEFAULT_QQ_BOT_PUSH: QqBotPushConfig = defaultQqBotPushConfig();
@@ -644,6 +657,7 @@ const globalConfig: GlobalConfig = {
     loginSettings: { ...DEFAULT_LOGIN_SETTINGS },
     offlineReminder: { ...DEFAULT_OFFLINE_REMINDER },
     qqBotPush: { ...DEFAULT_QQ_BOT_PUSH, eventKeys: [...DEFAULT_QQ_BOT_PUSH.eventKeys] },
+    pushTargets: [],
     // 全局发件箱：默认空凭据，等管理员在面板里配；也可用 BOT_SMTP_* 环境变量预置。
     smtp: {
         host: process.env.BOT_SMTP_HOST || '',
@@ -714,6 +728,28 @@ function loadGlobalConfig(): void {
                     napCatSignature: typeof data.loginSettings.napCatSignature === 'string'
                         ? data.loginSettings.napCatSignature.trim()
                         : DEFAULT_LOGIN_SETTINGS.napCatSignature,
+                    qqCaptureEnabled: typeof data.loginSettings.qqCaptureEnabled === 'boolean'
+                        ? data.loginSettings.qqCaptureEnabled
+                        : DEFAULT_LOGIN_SETTINGS.qqCaptureEnabled,
+                    qqCaptureApiUrl: typeof data.loginSettings.qqCaptureApiUrl === 'string'
+                        ? data.loginSettings.qqCaptureApiUrl.trim()
+                        : DEFAULT_LOGIN_SETTINGS.qqCaptureApiUrl,
+                    announcementEnabled: typeof data.loginSettings.announcementEnabled === 'boolean'
+                        ? data.loginSettings.announcementEnabled
+                        : DEFAULT_LOGIN_SETTINGS.announcementEnabled,
+                    announcementContent: typeof data.loginSettings.announcementContent === 'string'
+                        ? data.loginSettings.announcementContent
+                        : DEFAULT_LOGIN_SETTINGS.announcementContent,
+                    qqGroupEnabled: typeof data.loginSettings.qqGroupEnabled === 'boolean'
+                        ? data.loginSettings.qqGroupEnabled
+                        : DEFAULT_LOGIN_SETTINGS.qqGroupEnabled,
+                    qqGroup: typeof data.loginSettings.qqGroup === 'string'
+                        ? data.loginSettings.qqGroup.trim()
+                        : DEFAULT_LOGIN_SETTINGS.qqGroup,
+                    qqGroupLink: typeof data.loginSettings.qqGroupLink === 'string'
+                        ? data.loginSettings.qqGroupLink.trim()
+                        : DEFAULT_LOGIN_SETTINGS.qqGroupLink,
+                    wxKickoutRelogin: data.loginSettings.wxKickoutRelogin || DEFAULT_LOGIN_SETTINGS.wxKickoutRelogin,
                 };
             }
 

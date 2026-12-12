@@ -1,6 +1,9 @@
 # QQ 农场多账号挂机 + Web 面板
 
-基于 Node.js 的 QQ 农场自动化工具，提供多账号挂机、农场与好友自动化、独立图鉴与藏品、活动中心、商城、数据分析和 Web 控制面板。当前项目版本为 `20261117`，QQ 与微信游戏协议版本均为 `1.17.1.10_20261117`，两端独立维护版本配置和 TSDK/WASM。
+> [!NOTE]
+> **仓库性质：个人自用更新仓库。** 本仓库由仓库所有者自行维护，仅用于本人部署实例的源码存放、在线更新、备份与回滚，不是官方发布渠道，不对外提供下载、更新或技术支持。面板「版本更新」功能默认以本仓库 `main` 分支作为更新源，分支与提交变化即代表本人实例的部署内容。
+
+基于 Node.js 的 QQ 农场自动化工具，提供多用户与卡密、多账号挂机、农场与好友自动化、独立图鉴与藏品、活动中心、商城、数据分析和 Web 控制面板。当前项目版本为 `20261124`，QQ 与微信游戏协议版本均为 `1.17.0.4_20261117`，两端独立维护版本配置和 TSDK/WASM。
 
 > [!IMPORTANT]
 > 首次启动会创建默认管理员 `admin` / `admin`，Web 面板默认端口为 `3007`。对外部署后请立即修改密码，并避免将未加防护的管理端口直接暴露到公网。
@@ -8,20 +11,21 @@
 ## 项目截图
 |  |  |
 | --- | --- |
-| ![项目截图 1](https://free.picui.cn/free/2026/08/21/6a87f4e28ce59.jpg) | ![项目截图 2](https://free.picui.cn/free/2026/08/21/6a87f4e2e5557.jpg) |
-| ![项目截图 3](https://free.picui.cn/free/2026/08/21/6a87f4e3780bb.jpg) | ![项目截图 4](https://free.picui.cn/free/2026/08/21/6a87f4e398c30.jpg) |
-| ![项目截图 5](https://free.picui.cn/free/2026/08/21/6a87f4e8bbbce.jpg) | ![项目截图 6](https://free.picui.cn/free/2026/08/21/6a87f4e90d06c.jpg) |
-| ![项目截图 7](https://free.picui.cn/free/2026/08/21/6a87f4e95678d.jpg) | ![项目截图 8](https://free.picui.cn/free/2026/08/21/6a87f4e958eae.jpg) |
-| ![项目截图 9](https://free.picui.cn/free/2026/08/21/6a87f4e91bccb.jpg) | ![项目截图 10](https://free.picui.cn/free/2026/08/21/6a87f4e355da8.jpg) |
+| ![项目截图 1](docs/images/screenshots/screenshot-1.jpg) | ![项目截图 2](docs/images/screenshots/screenshot-2.jpg) |
+| ![项目截图 3](docs/images/screenshots/screenshot-3.jpg) | ![项目截图 4](docs/images/screenshots/screenshot-4.jpg) |
+| ![项目截图 5](docs/images/screenshots/screenshot-5.jpg) | ![项目截图 6](docs/images/screenshots/screenshot-6.jpg) |
+| ![项目截图 7](docs/images/screenshots/screenshot-7.jpg) | ![项目截图 8](docs/images/screenshots/screenshot-8.jpg) |
+| ![项目截图 9](docs/images/screenshots/screenshot-9.jpg) | ![项目截图 10](docs/images/screenshots/screenshot-10.jpg) |
 
 ## 功能概览
 
 ### 账号与登录
 
-- 游戏账号可无限添加并独立运行，每个账号可单独配置种植、好友、自动化和执行间隔策略
-- 支持抓包 Code 登录、微信扫码登录和 QQ扫码登录
+- 游戏账号可无限添加并独立运行，每个账号可单独配置种植、好友、自动化和执行间隔策略，并归属到具体用户（`ownerId`）
+- 四种登录方式：手动填入 Code、微信扫码、`qq-miniapp-auth` + NapCat 的 QQ 扫码、独立 `qq-capture` 网关的 QQ 自动抓包
+- QQ 扫码走 NapCat 内核（Docker 容器），自动抓包走 MITM 代理网关，两者互不依赖，可同时启用
 - 支持账号启停、状态监控、实时日志和离线提醒
-- Web 面板只保留一个超级管理员，不提供注册、普通用户和租户隔离
+- 面板有超级管理员与普通用户：卡密开通/续期用户、用户可绑定自己的推送目标，账号与推送按归属隔离
 
 ### 农场自动化
 
@@ -66,8 +70,8 @@
 - 星砂商店：查看星砂余额和活动商品，执行兑换
 - 节令活动：查看当前节令并领取开放奖励
 - 鹊桥寄情：查看筑桥阶段、领取鹊桥奖励，并向好友赠送鹊羽香囊
-- 以薯换福：领取每日红薯种子、分享铺子、按好友收购价比价出售蜜薯、领取小铺提成并查看收购记录，兑换商店支持填写数量
-- 以薯换福自动任务：每日领种子、分享、自动领取提成，蜜薯成熟后按好友报价从高到低自动售卖（好友收满或停收自动换下一家），比价好友数与间隔可配置
+- 以薯换福：领红薯种子、分享铺子、按好友报价比价卖蜜薯、领收购提成与兑换；自动任务可每日领种子、分享、领提成并在蜜薯成熟后按报价从高到低售卖
+- 以薯换福 11-28 热更适配：比价与卖薯按 `share_key` 回传当天标识，标识按 gid 落盘并跨日失效，支持补录与移出比价；`1034184` 按「本账号被限」处理，不再删有效标识，比价缓存按账号与日期隔离
 - 雨落成诗：查看雷雨剩余时间和闪电变异配置，兑换或使用天气瓶，并推进气象研究节点
 - 活动快照请求采用串行和重复请求合并，避免登录或切换账号时占满游戏网关请求队列
 - 青梅酿酒活动已下线，前端不再提供入口；相关协议和实现暂时保留用于兼容
@@ -80,8 +84,37 @@
 - 作物收益分析、策略预览、批量维护作物黑名单
 - 设置页统一管理游戏账号、自动化策略、运行环境、管理员密码和下线提醒
 - 在「系统设置 → 通知设置」中可同时启用多个推送渠道、单独测试各渠道，并设置离线自动清理时间
-- 检测上游新版本：侧栏徽标 + 更新弹窗 + 一键更新（需安装可选的宿主机更新器，见 [docs/updater.md](docs/updater.md)）
-- 「系统设置 → QQ 机器人推送」用 QQ 机器人单聊推送出售、收获、任务、神秘商人等重要动态，带物品图标与好友头像，掉线时可直接在 QQ 里重新登录微信账号
+
+### QQ 机器人
+
+- 官方 QQ 机器人：面板内用手机 QQ 扫码绑定，自动获取 AppID / AppSecret / 扫码者 OpenID；推送目标支持私聊 `c2c:`、群 `group:`、频道 `channel:`，联调时可加 `sandbox@` 前缀
+- 自建机器人：通过 `onebot`、`gocqhttp` 渠道接入 NapCat / go-cqhttp，配合 `miniapp-auth` 完成宿主 QQ 扫码登录与小程序授权
+- 内置渠道：Webhook、Qmsg、Server酱、PushPlus、钉钉、企业微信、飞书、Bark、PushDeer、Telegram、Discord、WxPusher、MeoW、IFTTT
+- 推送按用户隔离：每个账号只推给绑定的主人，不串号
+- 消息统一走 Markdown 卡片（图标 + 标题 + 引用正文 + 时间），渠道不支持 Markdown 时自动降级为纯文本
+- 实时操作推送：收获、播种、出售、偷菜、施肥、帮忙、任务领取、升级、牧场收获/生产/偷取等事件，按聚合窗口 + 最小间隔 + 每日上限发送
+- 离线提醒：账号下线、神秘商人到访与购买、通知测试各自独立卡片
+- 免费领卡密只发放管理员预先生成的卡密，卡池为空时直接提示补充，不现场生成
+
+### 卡密与用户
+
+- 卡密可批量生成（天数、可用次数、备注），支持筛选、搜索和按用户/备注/卡密匹配
+- 卡密列表每行有「详情」抽屉：卡密、状态、用量进度、创建/到期时间、兑换记录，可直接改备注、复制卡密、复制兑换用户、启停或删除
+- 列表支持全选/反选、批量启用/禁用/改备注/删除、复制卡密和导出 CSV；抽屉内支持上一条/下一条连续核对
+- 普通用户凭卡密自助注册或续期，管理员可直接建号、禁用/启用用户、续期和重置密码
+- 免费领取从管理员生成的卡池发放，可调天数、可用次数、同 IP 冷却、每日上限与验证难度，并记录领取 IP/时间/卡密
+- 用户可独立绑定 QQ 官方机器人推送目标（AppID/AppSecret/OpenID）与自己的日报、实时推送开关；管理员渠道与用户绑定互不覆盖
+
+### 在线更新与回滚
+
+- 源码运行且仓库内存在 `.git`、系统装有 `git` 时，设置页「版本更新」可检查远程分支、拉取代码并查看当前提交
+- 一键应用更新要求 `tools/service-control.mjs` 且由 `start.sh` 后台托管（`FARM_CONTROL_MANAGED=1`）；systemd 托管时只拉取代码，重启交给 systemd
+- 独立可执行文件与 Docker 不支持网页内自更新：二进制下载新版本，Docker 执行 `docker compose up -d --build --no-deps qq-farm-bot`
+- 历史版本与回滚：通过 `start.sh` 启动或在线更新后自动生成备份，可在「历史版本与回滚」面板恢复或删除
+- 更新任务状态写入 `runtime/panel-update-job.json`，日志在 `runtime/panel-update-job.log`；拉取前会检查工作区未提交修改与部署锁
+- 更新源为本仓库 `origin/main`（`https://github.com/asfas31/qq-farm-bot`）：本仓库即个人自用更新仓库，提交记录就是本人实例的更新记录，不跟随其他上游仓库
+- systemd / `start.sh` 托管时设置页显示「重启服务」按钮：先拉取代码并完成构建，再点按钮；面板回包后给自身发 `SIGTERM`，由守护机制拉起新进程。直接 `node` 启动时按钮隐藏，避免把面板关掉后无人拉起
+- 检查与拉取依次尝试 GitHub 直连、`ghproxy.net`、`gh-proxy.com` 镜像；镜像只用于只读 `fetch/pull`，推送始终走 `origin`。镜像 `fetch` 带显式 refspec，保证 `origin/main` 与面板显示的版本号同步
 
 ## 技术栈
 
@@ -90,6 +123,8 @@
 | 后端 | Node.js 20、Express 4、Socket.IO 4、TypeScript 5.9 |
 | 前端 | Vue 3.5、Naive UI 2、Vue Router 5、Pinia 3、Vite 7、UnoCSS 66 |
 | 工程 | pnpm 10.30.2、ESLint 9、Docker Compose |
+| 抓包网关 | Go 1.23、`goproxy`、`gin`（`qq-capture/`） |
+| 外部服务 | NapCat 4.18.28 / OneBot 11、`qq-miniapp-auth` |
 | 协议 | WebSocket、Protocol Buffers、TSDK WASM |
 
 ## 快速开始
@@ -114,7 +149,7 @@ pnpm --version
 Windows、Linux 和 macOS 均可使用以下方式：
 
 ```bash
-git clone https://github.com/liyangpengs/qq-farm-bot.git
+git clone https://github.com/asfas31/qq-farm-bot.git
 cd qq-farm-bot
 pnpm install
 pnpm dev
@@ -140,35 +175,18 @@ pnpm dev:core
 ### Linux 后台脚本
 
 ```bash
-git clone https://github.com/liyangpengs/qq-farm-bot.git
+git clone https://github.com/asfas31/qq-farm-bot.git
 cd qq-farm-bot
 corepack enable
-bash ./start.sh
-
-# 内存不足以运行 vite/tsc 的机器：直接用仓库里的构建产物启动
-# （内部映射为 `service-control start --skip-build`）
-bash ./start.sh --prebuilt
-
-# 查看状态与日志
+bash start.sh
 bash status.sh
-
-# 停止服务
-bash ./stop.sh
 ```
 
 首次启动会安装构建依赖并打包前端、后端和会话宿主。默认只显示当前步骤、进度和耗时。需要查看编译器的完整输出时，在命令后加 `--verbose` 或 `-v`。再次启动可复用现有发布包。如果从旧版单进程脚本迁移，请先在旧版本运行一次原有的 `bash stop.sh`，升级后启动服务并登录账号。从这次登录开始，会话由独立宿主管理。
 
-需要注意 `git` 检出文件时按路径顺序写入，`web/dist`、`core/client.js` 排在 `web/src`、`core/src` 之前，时间戳因此总是早于源码，新克隆或新拉取的仓库在默认模式下会触发一次完整重建。无法承担这次重建的机器改用 `--prebuilt`（等价于 `QQ_FARM_PREBUILT=1`，内部映射为 `service-control start --skip-build`）：该模式不调用任何编译器，只校验 `web/dist/index.html`、`core/client.js`、`core/dist/runtime/runtime-engine.js` 是否存在，缺失时直接退出并提示去能构建的机器上补齐产物；产物落后于源码时打印较新的输入文件数量作为提醒，仍然照常启动。
-
-本仓库为了支持这种机器，把 `.gitignore` 中的 `core/dist/`、`web/dist/`、`core/client.js` 用 `git add -f` 强制纳入了版本管理。源码改动后需要在能构建的机器上重建并一并提交这三处，否则 `--prebuilt` 启动的仍是旧版本。镜像构建路径不受影响：`.dockerignore` 仍会排除这些产物，容器内照常自行编译。
-
-前端类型检查已与生产构建拆分，需要单独检查时执行 `pnpm typecheck:web`。
-
 源码部署通过 `bash start.sh` 启动后，可以在「设置 → 系统设置 → 版本更新」检查当前分支，选择「仅拉取代码」或「拉取并更新」。只改页面时，只更新网页；只改服务端时，复用当前网页。两者都已是目标版本时直接结束。第一次从旧版升级时会先记录版本信息。构建期间可以继续使用面板。新版就绪后页面会在当前位置刷新，有未保存的设置时会先提示。
 
 「历史版本与回滚」默认开启备份。关闭后，从下次更新起不再新增可回退版本，已有备份仍可回退或手动删除。QQ、微信客户端版本一致且后端支持当前会话宿主时，可以在线回滚。有配对记录的备份会一起恢复前端，旧备份可单独回退后端。批量清理会保留正在使用的版本和旧页面仍需加载的静态资源。
-
-在线更新与回退（宿主保持游戏连接，后端可接管原会话）：
 
 | 操作 | 命令 | 对在线账号的影响 |
 | --- | --- | --- |
@@ -188,7 +206,7 @@ bash ./stop.sh
 ### Docker Compose
 
 ```bash
-git clone https://github.com/liyangpengs/qq-farm-bot.git
+git clone https://github.com/asfas31/qq-farm-bot.git
 cd qq-farm-bot
 docker compose up -d --build
 
@@ -228,13 +246,9 @@ NPM_REGISTRY=https://registry.npmmirror.com/
 
 如需显式指定基础镜像或 pnpm 版本，也可以配置 `NODE_IMAGE` 和 `PNPM_VERSION`。修改构建参数或排查旧缓存问题时请执行 `docker compose build --pull --no-cache`，确保重新拉取基础镜像并安装依赖。
 
-### 面板内更新（可选）
-
-`tools/updater` 提供宿主机侧更新器：定时检查上游新提交并推送 Bark 通知，在面板侧栏显示「新版本」徽标，支持在更新弹窗里一键构建、重启、健康检查与失败回滚。安装与配置见 [docs/updater.md](docs/updater.md)。未安装时面板只提示「尚未检测到宿主机更新器」，其余功能不受影响。
-
 ### 二进制发布版
 
-可从 [Releases](https://github.com/liyangpengs/qq-farm-bot/releases) 下载对应平台文件，也可以自行构建：
+可从 [Releases](https://github.com/asfas31/qq-farm-bot/releases) 下载对应平台文件，也可以自行构建：
 
 ```bash
 pnpm install
@@ -254,14 +268,15 @@ chmod +x ./qq-farm-bot
 
 1. 打开 Web 面板，使用 `admin` / `admin` 登录。
 2. 进入“设置 → 系统设置”修改管理员密码。
-3. 如需使用 QQ 扫码登录，先部署并启动 [qq-miniapp-auth](https://github.com/liyangpengs/qq-miniapp-auth) 服务，再在“设置 → 系统设置 → 登录设置”开启 QQ 扫码登录，并填写 NapCat 接口地址和接口签名。
-4. 在设置页添加游戏账号，可使用有效 Code、微信扫码或 QQ扫码登录。
-5. 为账号配置种植、自动化和好友策略，并按需设置实例级下线提醒。
-6. 启动账号，在概览页确认连接状态、农场数据和实时日志。
+3. 如需使用 QQ 扫码登录：启动 NapCat（本机 Docker 容器，WebUI `127.0.0.1:6099`、OneBot `127.0.0.1:13300`），再启动 [qq-miniapp-auth](https://github.com/asfas31/qq-farm-bot/tree/main/miniapp-auth)，并在“登录设置”开启 QQ 扫码，填入其接口地址和 `API_SIGNING_SECRET`。
+4. 如需使用 QQ 自动抓包登录：启动 `qq-capture` 网关，在“登录设置”开启并填写 `http://127.0.0.1:8080`，手机安装 CA 证书后按弹窗显示的代理地址连接。两种方式可同时开启。
+5. 在设置页添加游戏账号，可使用有效 Code、微信扫码、QQ 扫码或 QQ 自动抓包登录；用户账号由管理员用卡密开通或续期。
+6. 为账号配置种植、自动化和好友策略，并按需设置实例级下线提醒。
+7. 启动账号，在概览页确认连接状态、农场数据和实时日志。
 
-Code 具有时效性；登录失败时应先重新获取 Code 或重新扫码。会话已经建立、之后被外侧拆除（`ws_close` 这类 `phase=online` 的掉线）时，主进程会先用原 Code 把该账号重启一次，试一次仍不通才发下线提醒交人工；心跳判死（`heartbeat_timeout`）、握手阶段就被拒（`400`）和被其他终端踢下线不会自动重试，同一个 Code 十分钟内的重试上限是一次。QQ 客户端被挤下线后，官方“重新登录”会签发新的 Code；可启动 QQFarmCodeHelper 的标准获取模式并开启自动同步，再点击官方“重新登录”，Helper 会更新匹配账号的 Code 并重新启动远程账号。协议监听模式只落盘抓包，永远不会自动上传 Code。
+Code 具有时效性；登录失败时应先重新获取 Code 或重新扫码。QQ 客户端被挤下线后，官方“重新登录”会签发新的 Code；可启动 QQFarmCodeHelper 的标准获取模式并开启自动同步，再点击官方“重新登录”，Helper 会更新匹配账号的 Code 并重新启动远程账号。协议监听模式只落盘抓包，永远不会自动上传 Code。
 
-QQ 扫码登录依赖外部 [qq-miniapp-auth](https://github.com/liyangpengs/qq-miniapp-auth) 服务，默认开启。用 compose 部署时在 `.env` 里设 `COMPOSE_PROFILES=napcat` 与 `NAPCAT_LOGIN_ENABLED=true`，napcat 服务会一起起来，取码地址由 `NAPCAT_WEBUI_URL` / `NAPCAT_OPENAUTH_URL` 提供，面板里的 NapCat 接口地址和签名可以不填；不用 compose 自带 NapCat 时，才需要在登录设置里同时填写接口地址与签名（签名需与对端 `API_SIGNING_SECRET` 一致），否则保存登录设置会被拒绝。两者保存在本机数据目录中，由后端调用外部服务时读取。
+QQ 扫码登录依赖外部 [qq-miniapp-auth](https://github.com/asfas31/qq-farm-bot/tree/main/miniapp-auth) 服务。登录设置中的 NapCat 接口地址需填写该服务的可访问地址，NapCat 接口签名需与其 `API_SIGNING_SECRET` 配置一致；两者会保存在本机数据目录中，由后端调用外部服务时读取。QQ 扫码登录默认关闭，开启前必须同时配置接口地址和签名。
 
 ## 配置说明
 
@@ -274,6 +289,8 @@ QQ 扫码登录依赖外部 [qq-miniapp-auth](https://github.com/liyangpengs/qq-
 | `TZ` | `Asia/Shanghai` | Docker Compose | 容器时区 |
 | `NODE_ENV` | `production` | Docker | Compose 当前固定为生产环境 |
 | `LOG_LEVEL` | `info` | 后端 | 服务端日志级别 |
+| `QQ_CAPTURE_API_URL` | 空 | 后端 | QQ 抓包网关地址，登录设置里的地址优先 |
+| `QQ_CAPTURE_SESSION_TTL_MS` | `1800000` | 后端 | 抓包会话本地记录保留时间 |
 
 管理员账号不通过环境变量初始化。首次运行会自动创建 `admin` / `admin`，之后的管理员凭据保存在数据目录的 `admin.json` 中。项目不提供注册或新增管理员功能。
 
@@ -330,7 +347,43 @@ QQ 扫码登录依赖外部 [qq-miniapp-auth](https://github.com/liyangpengs/qq-
 
 管理员凭据、游戏账号、配置、活动状态和日志都属于运行数据。升级、迁移或重新部署前，建议先停止服务并备份整个数据目录或 Docker 命名卷，而不是只复制单个 JSON 文件。
 
-游戏账号属于当前实例，不带用户归属字段，也没有数量上限。通知类型和推送渠道对当前实例的所有账号生效。神秘商人的到货和自动购买提醒还需在对应账号的「自动控制」中开启。
+游戏账号按 `ownerId` 归属到管理员或具体用户，没有数量上限；普通用户只能访问自己名下的账号。全局通知渠道下发管理员全量汇总，用户自建的 QQ 机器人绑定只推送该用户自己的账号。神秘商人的到货和自动购买提醒还需在对应账号的「自动控制」中开启。卡密、卡池、用户表和推送绑定都存放在 `core/data/`，属于必须备份的运行数据。
+
+## 抓包服务
+
+`qq-capture/` 是独立的 Go 抓包网关，用于抓 QQ 农场登录 Code 与好友 GID。它以 MITM 代理方式运行，不依赖 MySQL/Redis；面板在 `http://<公网IP>:8080`，每个会话占用一个代理端口（默认 `5000-5099`）。
+
+```bash
+# 交叉编译 Linux amd64（在装有 Go 的机器上）
+cd qq-capture
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o qq-capture-linux-amd64 .
+
+# 服务器：/opt/qq-capture/qq-capture + /etc/qq-capture/qq-capture.env
+# PUBLIC_HOST=<公网IP>  HTTP_PORT=8080  PROXY_BASE_PORT=5000  CERT_DIR=/var/lib/qq-capture/certs
+sudo systemctl enable --now qq-capture
+curl -fsS http://127.0.0.1:8080/api/health
+```
+
+首次启动生成 CA 证书到 `CERT_DIR`，客户端需在手机上安装该证书；证书目录必须持久化，升级时不要覆盖。云服务器安全组与系统防火墙需放行 `8080` 和 `5000-5099`。详细部署见 `qq-capture/README-DEPLOY.md`。
+
+面板「设置 → 登录设置」开启「QQ自动抓包登录」并填写抓包服务地址（同机部署填 `http://127.0.0.1:8080`）后，添加账号弹窗会多出「QQ抓包」页：下载证书、按页面显示的代理地址配置手机，抓到 Code 和好友 GID 后自动建号，好友 GID 直接写入已知好友列表。抓包会话由服务端持有，网关地址不暴露给浏览器。
+
+## 服务器部署形态（本人实例）
+
+实例运行在 `42.192.212.243`（Ubuntu + systemd），源码目录 `/opt/qq-farm-bot`。服务划分：
+
+| 服务 | 形式 | 监听 | 说明 |
+| --- | --- | --- | --- |
+| `qq-farm-bot` | systemd | `0.0.0.0:3007` | Web 面板、后端 API、账号 Worker |
+| `qq-miniapp-auth` | systemd | `127.0.0.1:8787` / `9010` | QQ 扫码桥接与小程序授权 |
+| `qq-capture` | systemd + Go 二进制 | `8080`、`5000-5099` | QQ 自动抓包网关 |
+| `napcat-qq` | systemd 单元管理 Docker 容器 | `127.0.0.1:6099` / `13300` / `3001` | NapCat 登录内核（镜像 `mlikiowa/napcat-docker:v4.18.28`） |
+
+关键路径：运行配置 `/opt/qq-farm-bot/core/data/store.json`；桥接配置 `/opt/qq-farm-bot/miniapp-auth/.env`；抓包配置 `/etc/qq-capture/qq-capture.env`；CA 证书 `/var/lib/qq-capture/certs`；NapCat 数据 `/opt/napcat/{config,QQ,plugins,cache}`。
+
+`miniapp-auth` 的 `API_SIGNING_SECRET` 必须与面板 `napCatSignature` 一致；`NAPCAT_WEBUI_TOKEN` 来自 `/opt/napcat/config/webui.json`，`NAPCAT_API_URL` 指向 `127.0.0.1:13300`（宿主机 3000 已被 nginx 占用）。`QR_REINIT_COMMAND=sudo systemctl restart napcat-qq`，已配 sudoers 免密，供取码卡死时硬重启内核。
+
+systemd 模式下网页只能拉代码，更新顺序是：检查更新 → 仅拉取代码 → 终端执行 `NODE_OPTIONS=--max-old-space-size=1536 pnpm build` → 点面板「重启服务」。检查与拉取已内置 GitHub 直连和镜像回退，推送仍走 `origin`。
 
 ## 项目结构
 
@@ -355,6 +408,10 @@ qq-farm-bot/
 ├── docs/                  # 项目专题文档
 ├── packages/session-contract/ # 本地通信、运行路径与进程锁
 ├── tools/                 # 发布控制、配置下载、图片下载与协议分析工具
+├── qq-capture/            # Go 抓包网关（登录 Code / 好友 GID）
+│   ├── internal/          # MITM 代理、会话、抓包提取与 Web API
+│   ├── deploy/systemd/    # systemd 单元文件
+│   └── scripts/           # 打包与建库脚本
 ├── docker-compose.yml
 ├── pnpm-workspace.yaml
 └── package.json
@@ -416,14 +473,13 @@ pnpm -C core exec tsx ../tools/audit-capture-compatibility.js <capture-dir>
 - [TSDK Node.js 运行约定](docs/tsdk-runtime.md)
 - [配置存储、迁移与缓存](docs/config-storage.md)
 - [2026-10-22 游戏版本与资源对齐](docs/game-update-20261022.md)
-- [图鉴、变异宝典与藏品](docs/collections-20261101.md)
 - [雨落成诗活动协议与实现](docs/weather-activity.md)
 - [以薯换福命令号、状态槽与自动任务](docs/yishuhuanfu-20261125.md)
 - [口令码兑换协议与实现](docs/giftcode-20261201.md)
 - [神秘商人、游戏商城与购买协议](docs/shop-protocols.md)
 - [好友宠物缓存与每日同步](docs/friend-pet-cache.md)
 - [个人页宠物协议](docs/pet-protocols.md)
-- [QQ 机器人单聊推送](docs/qq-bot-push.md)
+- [图鉴、变异宝典与藏品](docs/collections-20261101.md)
 
 ## 免责声明
 

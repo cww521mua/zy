@@ -39,6 +39,8 @@ const model = ref<any>({})
 const ranchAnimalOptions = ref<Array<{ value: number, label: string, kind: string }>>([])
 const animalOptionsLoading = ref(false)
 const animalOptionsError = ref('')
+const ranchRankings = ref<Array<{ animalId: number, name: string, kind: string, expPerHour: number, netGoldPerHour: number, cycleSec: number }>>([])
+const rankingLoaded = ref(false)
 const saving = ref(false)
 const error = ref('')
 
@@ -48,6 +50,22 @@ const needsAnimalOptions = computed(() => {
   return auto?.ranch_strategy === 'preferred' || (auto?.ranch_strategy === 'bag_priority' && auto.ranch_bag_fallback === 'preferred')
 })
 const waitingForAnimalOptions = computed(() => needsAnimalOptions.value && !ranchAnimalOptions.value.length)
+
+const activeSmartStrategy = computed(() => {
+  const auto = model.value.automation
+  if (!auto) return ''
+  if (auto.ranch_strategy === 'max_exp' || auto.ranch_strategy === 'max_gold')
+    return auto.ranch_strategy
+  if (auto.ranch_strategy === 'bag_priority' && (auto.ranch_bag_fallback === 'max_exp' || auto.ranch_bag_fallback === 'max_gold'))
+    return auto.ranch_bag_fallback
+  return ''
+})
+const rankingKey = computed<'expPerHour' | 'netGoldPerHour'>(() => activeSmartStrategy.value === 'max_exp' ? 'expPerHour' : 'netGoldPerHour')
+const rankingLabel = computed(() => activeSmartStrategy.value === 'max_exp' ? '经验/时' : '净金币/时')
+const topByKind = (kind: string) => [...ranchRankings.value]
+  .filter(row => row.kind === kind)
+  .sort((a, b) => Number(b[rankingKey.value]) - Number(a[rankingKey.value]) || a.cycleSec - b.cycleSec)
+  .slice(0, 3)
 
 /** 只把牧场相关开关交给后端，避免整份账号配置被覆盖。 */
 function ranchAutomationOnly(automation: Record<string, unknown>) {
@@ -89,6 +107,7 @@ async function load() {
 watch(currentAccountId, (accountId) => {
   model.value = {}
   void load()
+  void loadRankings()
   if (accountId && !ranchAnimalOptions.value.length)
     void loadAnimalOptions()
 }, { immediate: true })
@@ -97,6 +116,20 @@ watch(settings, () => {
   if (ready.value && !saving.value)
     syncFromStore()
 })
+
+async function loadRankings() {
+  if (rankingLoaded.value)
+    return
+  try {
+    const { data } = await api.get('/api/ranch/animal-rankings', { skipErrorToast: true } as any)
+    if (data?.ok && Array.isArray(data.data))
+      ranchRankings.value = data.data
+    rankingLoaded.value = true
+  }
+  catch {
+    rankingLoaded.value = false
+  }
+}
 
 async function loadAnimalOptions() {
   if (animalOptionsLoading.value)
@@ -172,6 +205,34 @@ async function save() {
           @save="save"
           @reload-animals="loadAnimalOptions"
         />
+
+        <section v-if="activeSmartStrategy" class="farm-card rounded-2xl p-4">
+          <div class="mb-3 flex items-start gap-3">
+            <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-green-50 text-green-600 dark:bg-green-900/25 dark:text-green-400">
+              <span class="i-carbon-chart-line text-xl" />
+            </div>
+            <div>
+              <h4 class="text-base text-gray-900 font-bold dark:text-gray-100">
+                智能选择预估
+              </h4>
+              <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                按{{ rankingLabel }}排序，补栏时优先选当前可买且排名最高的动物（窝与棚分别计算）。
+              </p>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div v-for="kind in ['窝', '棚']" :key="kind" class="rounded-lg border border-gray-100 p-3 dark:border-gray-700">
+              <p class="mb-2 text-sm font-bold">{{ kind }} · 前 3 名</p>
+              <ol class="space-y-1 text-xs text-gray-600 dark:text-gray-300">
+                <li v-for="(row, index) in topByKind(kind)" :key="row.animalId">
+                  {{ index + 1 }}. {{ row.name }} · {{ Number(row[rankingKey]).toLocaleString('zh-CN') }} {{ rankingLabel }}
+                </li>
+                <li v-if="!topByKind(kind).length">暂无排行数据</li>
+              </ol>
+            </div>
+          </div>
+        </section>
+
         <AutomationSettingsForm
           v-model="model"
           in-ranch

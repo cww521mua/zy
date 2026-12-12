@@ -15,13 +15,13 @@ const { createModuleLogger } = require('../../services/logger');
 
 const { createAdminContext } = require('./context');
 const { mountAuthRoutes } = require('./auth-routes');
+const { mountUserRoutes } = require('./user-routes');
 const { mountAccountRoutes } = require('./account-routes');
 const { mountFarmRoutes } = require('./farm-routes');
 const { mountFriendRoutes } = require('./friend-routes');
 const { mountCloseFriendRoutes } = require('./close-friend-routes');
 const { mountActivityCenterRoutes } = require('./activity-center-routes');
 const { mountCommerceRoutes } = require('./commerce-routes');
-const { mountDebugRoutes } = require('./debug-routes');
 const { mountSystemUpdateRoutes } = require('./system-update-routes');
 const { mountSmtpRoutes } = require('./smtp-routes');
 const { mountGiftCodeRoutes } = require('./giftcode-routes');
@@ -29,6 +29,7 @@ const { mountGameResourceSyncRoutes } = require('./game-resource-sync-routes');
 const { readWebBuildInfo } = require('./web-version');
 const { mountWxLoginRoutes } = require('./wx-login-routes');
 const { mountQqLoginRoutes } = require('./qq-login-routes');
+const { mountCaptureRoutes } = require('./capture-routes');
 const {
     setupSocketIO,
     emitRealtimeStatus: _emitStatus,
@@ -175,15 +176,16 @@ function startAdminServer(dataProvider: any): void {
 
     // Mount route modules
     mountAuthRoutes(app, ctx);
+    mountUserRoutes(app, ctx);
     mountWxLoginRoutes(app, ctx);
     mountQqLoginRoutes(app, ctx);
+    mountCaptureRoutes(app, ctx);
     mountFarmRoutes(app, ctx);
     mountFriendRoutes(app, ctx);
     mountCloseFriendRoutes(app, ctx);
     mountAccountRoutes(app, ctx);
     mountActivityCenterRoutes(app, ctx);
     mountCommerceRoutes(app, ctx);
-    mountDebugRoutes(app, ctx);
     mountSystemUpdateRoutes(app, ctx);
     mountSmtpRoutes(app, ctx);
     mountGiftCodeRoutes(app, ctx);

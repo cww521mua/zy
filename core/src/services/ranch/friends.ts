@@ -9,6 +9,7 @@ const reservations = require('./operation-state');
 const { recordOperation } = require('../stats');
 const { getAmbientSendContext, runWithSendContext } = require('./context');
 const { getServerTimeSec, logWarn } = require('../../utils/utils');
+const { postToMaster } = require('../friend/gid-manager');
 
 // 每个账号 Worker 仅记住服务端确认已经用完的次数，按游戏日（北京时间）失效。
 const exhaustedUntil = new Map<string, number>();
@@ -57,10 +58,22 @@ async function withFriendVisit(hostGid: unknown, run: (entry: any, host: string)
             throw error;
         } finally {
             if (!entryRejected && network.getWs() === socket) {
-                try {
-                    await runWithSendContext({ check: () => null, onSent: () => {} }, () => rpc('leaveFriend', { host_gid: host }));
-                } catch (error: any) {
-                    logWarn('牧场', `离开好友牧场失败：${error.message}`, { module: 'ranch', event: 'ranch_friend_leave' });
+                // 离场请求超时通常只是队列拥挤，重试后再判定场景未知，减少误踢下线。
+                let left = false;
+                let lastError: any = null;
+                for (let attempt = 0; attempt < 3; attempt += 1) {
+                    if (network.getWs() !== socket) break;
+                    try {
+                        await runWithSendContext({ check: () => null, onSent: () => {} }, () => rpc('leaveFriend', { host_gid: host }, false, 30000));
+                        left = true;
+                        break;
+                    } catch (error: any) {
+                        lastError = error;
+                        if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 600 * (attempt + 1)));
+                    }
+                }
+                if (!left && lastError && network.getWs() === socket) {
+                    logWarn('牧场', `离开好友牧场失败：${lastError.message}`, { module: 'ranch', event: 'ranch_friend_leave' });
                     network.invalidateGameScene('好友牧场离场未确认，需要重新登录');
                     if (result) Object.assign(result, { sceneRestored: false, refreshRequired: true, notice: '好友牧场离场未确认，账号需重新登录；请核对操作结果' });
                 }
@@ -147,15 +160,9 @@ function interactionPlan(action: string, input: any, ranches: any[], host: strin
     if (action === 'cleanFriend') {
         const pens = ranches.filter(ranch => cleanableHazards(ranch).length);
         const payload = { host_gid: host, ranch_inst_ids: pens.map(ranch => quantity(ranch.ranch_inst_id)) };
-        // 污物分两类：hazard_type 1 是蚊子，其余是污物。清理是按栏舍整清，所以这里统计的就是实际清掉的数量。
-        const hazardRows = pens.flatMap(ranch => cleanableHazards(ranch).map((hazard: any) => ({
-            key: `${quantity(ranch.ranch_inst_id)}:${quantity(hazard.hazard_id)}`,
-            mosquito: hazard.hazard_type === 1,
-        })));
-        const hazards = hazardRows.map(row => row.key);
-        const hazardCounts = { mosquito: hazardRows.filter(row => row.mosquito).length, dirt: hazardRows.filter(row => !row.mosquito).length };
+        const hazards = pens.flatMap(ranch => cleanableHazards(ranch).map((hazard: any) => `${quantity(ranch.ranch_inst_id)}:${quantity(hazard.hazard_id)}`));
         return { action, route: 'clean', label: '清理好友牧场', payload, count: hazards.length, target: `ranch:cleanFriend:${host}`,
-            hazardCounts, signature: JSON.stringify({ action, payload, hazards }) };
+            signature: JSON.stringify({ action, payload, hazards }) };
     }
     const ranchId = positiveId(input.ranchId, '牧场设施');
     const ranch = ranches.find(row => quantity(row.ranch_inst_id) === ranchId);
@@ -249,8 +256,6 @@ async function commitInteraction(plan: any, ranch?: any): Promise<any> {
         const completedNotice = production ? `好友的 ${completed} 只动物已开始生产` : `${plan.label}完成`;
         return { action: plan.action, status: completed ? 'confirmed' : 'skipped', snapshot: null, costs: [], rewards: items, completed,
             remainingTimes: remaining, triggered: reply.triggered === true, refreshRequired: true,
-            // 清理好友牧场：把蚊子/污物拆分带出去，供日志与推送展示
-            hazardCounts: plan.action === 'cleanFriend' && plan.hazardCounts ? plan.hazardCounts : undefined,
             notice: `${completed ? completedNotice : emptyNotice}${reply.triggered ? '，触发巨大变异' : ''}${items.length ? `，获得 ${items.map((item: any) => `${item.name} ×${item.count}`).join('、')}` : ''}` };
     });
 }
@@ -349,6 +354,14 @@ async function automateFriend(
                 const rejected = error.name === 'GatewayError';
                 if (error.code !== 'PENDING_CONFIRMATION' && !rejected) throw error;
                 if (rejected) acted = true;
+                // 好友关系已失效（抚摸/放蚊子返回 1045216 等）：加入黑名单，后续巡查不再拜访。
+                const text = `${error.errorMessage || ''} ${error.message || ''}`;
+                const nonFriend = rejected && (Number(error.code) === 1045216
+                    || /不是(?:你的)?好友|非好友|好友关系|你们还不是好友|\bnot (?:a |your )?friend\b/i.test(text))
+                    && ['stroke', 'putMosquito', 'cleanFriend', 'steal'].includes(action);
+                if (nonFriend) {
+                    postToMaster({ type: 'ranch_friend_blacklist_add', gid: host, friendName: nickname });
+                }
                 onOutcome?.({ action, status: 'skipped', notice: `${label}暂未执行：${error.message}` }, nickname);
                 return null;
             }

@@ -58,15 +58,17 @@ const ROUTES: Record<string, [string, string, string, string?]> = {
     buyCan: ['mallpb.MallService', 'Purchase', 'Purchase', 'PurchaseResponse'],
 };
 
-async function rpc(route: string, input: any = {}, writing = false): Promise<any> {
+async function rpc(route: string, input: any = {}, writing = false, timeoutMs?: number): Promise<any> {
     const [service, method, type, replyType] = ROUTES[route];
     const request = types[`${type}Request`];
     const body = request.encode(request.fromObject(input)).finish();
     const context = getAmbientSendContext();
-    const reply = await network.sendMsgAsync(`gamepb.${service}`, method, body, {
+    const options: any = {
         beforeSend: () => context?.check(`gamepb.${service}`, method) || null,
         onSent: () => { if (writing) context?.onSent(`gamepb.${service}`, method); },
-    });
+    };
+    if (timeoutMs && Number.isFinite(timeoutMs)) options.timeoutMs = timeoutMs;
+    const reply = await network.sendMsgAsync(`gamepb.${service}`, method, body, options);
     return types[replyType || `${type}Reply`].decode(reply.body);
 }
 
@@ -87,11 +89,23 @@ function inScene(run: (cells: any) => Promise<any>): Promise<any> {
             return result;
         } finally {
             if (previous !== 2 && network.getWs() === socket) {
-                try {
-                    // 调用方取消后仍在原队列任务中恢复场景。
-                    await runWithSendContext({ check: () => null, onSent: () => {} }, () => network.loginGameScene(previous));
-                } catch (error: any) {
-                    logWarn('牧场', `恢复场景 ${previous} 失败：${error.message}`, { module: 'ranch', event: 'ranch_scene_restore' });
+                // 场景恢复失败多数是心跳 AntiData 占用导致请求超时，先重试，
+                // 只在多次失败后才断开重登，避免账号被反复踢下线。
+                let restored = false;
+                let lastError: any = null;
+                for (let attempt = 0; attempt < 3; attempt += 1) {
+                    if (network.getWs() !== socket) break;
+                    try {
+                        await runWithSendContext({ check: () => null, onSent: () => {} }, () => network.loginGameScene(previous, { timeoutMs: 30000 }));
+                        restored = true;
+                        break;
+                    } catch (error: any) {
+                        lastError = error;
+                        if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 600 * (attempt + 1)));
+                    }
+                }
+                if (!restored && lastError && network.getWs() === socket) {
+                    logWarn('牧场', `恢复场景 ${previous} 失败：${lastError.message}`, { module: 'ranch', event: 'ranch_scene_restore' });
                     network.invalidateGameScene('牧场操作结束后场景恢复未确认，需要重新登录');
                     if (result) Object.assign(result, { sceneRestored: false, refreshRequired: true, notice: '场景恢复未确认，账号需重新登录；请刷新核对操作结果' });
                 }

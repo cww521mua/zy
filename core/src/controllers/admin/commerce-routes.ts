@@ -60,6 +60,12 @@ function mountCommerceRoutes(app: Application, ctx: AdminContext): void {
     };
 
     app.get('/api/ranch/automation-options', (_req: Request, res: Response) => res.json({ ok: true, data: require('../../config/ranch-automation').RANCH_ANIMAL_OPTIONS }));
+    // 智能养殖策略的收益排行预览，和 worker 选动物用的是同一套计算。
+    app.get('/api/ranch/animal-rankings', (req: Request, res: Response) => {
+        const sortBy = String(req.query.sortBy || 'gold') === 'exp' ? 'exp' : 'gold';
+        const data = require('../../services/ranch/rankings').getRanchAnimalRankings(sortBy);
+        res.json({ ok: true, data });
+    });
     app.get('/api/ranch', withAccount((accountId: string, req: Request) => ctx.provider.getRanchState(accountId, String(req.query.view || 'animals'), req.query.shopId === undefined ? undefined : Number(req.query.shopId), req.query.hostGid === undefined ? undefined : String(req.query.hostGid))));
     app.post('/api/ranch/illustrated/clear-new', withAccount((accountId: string) => ctx.provider.clearRanchIllustratedNew(accountId)));
     app.post('/api/ranch/:action/quote', withAccount((accountId: string, req: Request) => ctx.provider.prepareRanchAction(accountId, String(req.params.action), req.body)));

@@ -15,6 +15,7 @@ const {
     getAccId,
     handleApiError,
     resolveAccId,
+    canAccessAccount,
 } = require('./middleware');
 
 function mountFarmRoutes(app: Application, ctx: AdminContext): void {
@@ -568,6 +569,9 @@ function mountFarmRoutes(app: Application, ctx: AdminContext): void {
     app.post('/api/accounts/:id/start', async (req: Request, res: Response) => {
         try {
             const accountId = resolveAccId(ctx, req.params.id);
+            if (!accountId || !canAccessAccount(ctx, req, accountId)) {
+                return res.status(404).json({ ok: false, error: 'Account not found' });
+            }
 
             const ok = await ctx.provider.startAccount(accountId);
             if (!ok) {
@@ -583,6 +587,9 @@ function mountFarmRoutes(app: Application, ctx: AdminContext): void {
     app.post('/api/accounts/:id/stop', async (req: Request, res: Response) => {
         try {
             const accountId = resolveAccId(ctx, req.params.id);
+            if (!accountId || !canAccessAccount(ctx, req, accountId)) {
+                return res.status(404).json({ ok: false, error: 'Account not found' });
+            }
 
             const ok = await ctx.provider.stopAccount(accountId);
             if (!ok) {

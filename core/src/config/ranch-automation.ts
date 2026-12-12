@@ -19,7 +19,6 @@ export const RANCH_AUTOMATION_DEFAULTS = {
     ranch_grass_threshold_percent: 20,
     ranch_fill_cans: true,
     ranch_feed_normal: true,
-    // 默认仅在最长生长阶段使用普通罐头，避免把时长浪费在产出最短的阶段。
     ranch_feed_normal_stage: 'longest' as RanchFeedStage,
     ranch_feed_organic: true,
     ranch_feed_organic_stage: 'near_harvest' as RanchFeedStage,
@@ -34,8 +33,8 @@ export const RANCH_AUTOMATION_DEFAULTS = {
     ranch_share: true,
     ranch_daily_benefit: true,
     ranch_check_minutes: 5,
-    ranch_strategy: 'level' as 'level' | 'preferred' | 'bag_priority',
-    ranch_bag_fallback: 'level' as 'level' | 'preferred',
+    ranch_strategy: 'level' as 'level' | 'max_exp' | 'max_gold' | 'preferred' | 'bag_priority',
+    ranch_bag_fallback: 'level' as 'level' | 'max_exp' | 'max_gold' | 'preferred',
     ranch_coop_animal: 0,
     ranch_shed_animal: 0,
     ranch_coop_cub_priority: [] as number[],
@@ -54,7 +53,9 @@ export function normalizeRanchSetting(key: string, value: unknown): boolean | nu
         return value;
     }
     if (key === 'ranch_strategy' || key === 'ranch_bag_fallback') {
-        const allowed = key === 'ranch_strategy' ? ['level', 'preferred', 'bag_priority'] : ['level', 'preferred'];
+        const allowed = key === 'ranch_strategy'
+            ? ['level', 'max_exp', 'max_gold', 'preferred', 'bag_priority']
+            : ['level', 'max_exp', 'max_gold', 'preferred'];
         if (!allowed.includes(String(value))) throw Object.assign(new Error('请选择有效的养殖策略'), { code: 'INVALID_CONFIG' });
         return String(value);
     }

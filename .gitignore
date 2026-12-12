@@ -50,6 +50,8 @@ Thumbs.db
 !core/tests/*.test.js
 !web/tests/
 !web/tests/*.test.mjs
+!miniapp-auth/test/
+!miniapp-auth/test/*.test.js
 coverage/
 .nyc_output/
 
@@ -65,6 +67,7 @@ protocol-captures/
 /packages/*/dist/
 .turbo/
 
+<<<<<<< HEAD
 # 作物阶段贴图：2026-12-05 起量化压缩到 256 色后随仓库分发（9.1MB → 7.9MB），
 # 否则部署服务器没有图，农场页只能显示一张种子图，看不到生长阶段。
 # 原始 RGBA 版留在 tools/img/plant_images_orig（已忽略），需要时用于重新生成。
@@ -73,3 +76,10 @@ protocol-captures/
 /tools/img/
 /tools/json/
 /.workbuddy/
+=======
+# qq-capture 本地运行产物（证书、真实配置与编译出的二进制）
+qq-capture/certs/
+qq-capture/config.yaml
+qq-capture/qq-capture
+qq-capture/qq-capture-linux-*
+>>>>>>> asfasurl/main

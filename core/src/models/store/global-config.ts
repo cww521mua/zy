@@ -5,6 +5,7 @@ import { normalizeQqBotPushConfig } from '../../config/qq-bot-push';
 export {};
 
 const { DEFAULT_CLIENT_VERSION, DEFAULT_WX_CLIENT_VERSION, DEFAULT_TIME_ZONE, DEFAULT_AUTO_CODE_REFRESH, normalizeAutoCodeRefresh, normalizeTimeZone, resolveClientVersionUpdatedAt } = require('../../config/config');
+const { normalizeWxKickoutRelogin } = require('../../services/wx-login/reconnect-config');
 
 const sharedState = require('./shared-state');
 const DEFAULT_SMTP = { ...sharedState.globalConfig.smtp };
@@ -112,6 +113,16 @@ function normalizeLoginSettings(input: unknown): LoginSettings {
         qqQrLogin: typeof src.qqQrLogin === 'boolean' ? src.qqQrLogin : DEFAULT_LOGIN_SETTINGS.qqQrLogin,
         napCatEndpoint: typeof src.napCatEndpoint === 'string' ? src.napCatEndpoint.trim() : DEFAULT_LOGIN_SETTINGS.napCatEndpoint,
         napCatSignature: typeof src.napCatSignature === 'string' ? src.napCatSignature.trim() : DEFAULT_LOGIN_SETTINGS.napCatSignature,
+        qqCaptureEnabled: typeof src.qqCaptureEnabled === 'boolean' ? src.qqCaptureEnabled : DEFAULT_LOGIN_SETTINGS.qqCaptureEnabled,
+        qqCaptureApiUrl: typeof src.qqCaptureApiUrl === 'string'
+            ? src.qqCaptureApiUrl.trim().replace(/\/+$/, '')
+            : DEFAULT_LOGIN_SETTINGS.qqCaptureApiUrl,
+        announcementEnabled: typeof src.announcementEnabled === 'boolean' ? src.announcementEnabled : DEFAULT_LOGIN_SETTINGS.announcementEnabled,
+        announcementContent: typeof src.announcementContent === 'string' ? src.announcementContent : DEFAULT_LOGIN_SETTINGS.announcementContent,
+        qqGroupEnabled: typeof src.qqGroupEnabled === 'boolean' ? src.qqGroupEnabled : DEFAULT_LOGIN_SETTINGS.qqGroupEnabled,
+        qqGroup: typeof src.qqGroup === 'string' ? src.qqGroup.trim() : DEFAULT_LOGIN_SETTINGS.qqGroup,
+        qqGroupLink: typeof src.qqGroupLink === 'string' ? src.qqGroupLink.trim() : DEFAULT_LOGIN_SETTINGS.qqGroupLink,
+        wxKickoutRelogin: normalizeWxKickoutRelogin(src.wxKickoutRelogin),
     };
 }
 
@@ -127,6 +138,9 @@ function setLoginSettings(cfg: Partial<LoginSettings> | undefined): LoginSetting
     const napCatProvidedByHost = process.env.NAPCAT_LOGIN_ENABLED === 'true' || !!process.env.NAPCAT_WEBUI_URL;
     if (next.qqQrLogin && !napCatProvidedByHost && (!next.napCatEndpoint || !next.napCatSignature)) {
         throw new Error('开启 QQ 扫码登录前，请配置 NapCat 接口地址和接口签名');
+    }
+    if (next.qqCaptureEnabled && !next.qqCaptureApiUrl && !process.env.QQ_CAPTURE_API_URL) {
+        throw new Error('开启 QQ 自动抓包登录前，请配置抓包服务地址');
     }
     saveGlobalConfig({ loginSettings: next });
     return getLoginSettings();

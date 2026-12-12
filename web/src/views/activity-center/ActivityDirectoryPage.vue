@@ -267,6 +267,8 @@ function activityDisplayName(activity: ActivityDirectoryItemDto) {
   return activity.gameplayKey === 'pet' ? '萌宠日记' : activity.name
 }
 function activityIconSrc(activity: ActivityDirectoryItemDto) {
+  if (activity.gameplayKey === 'yishuhuanfu' || activity.activityIds.some(id => ['2026111707', '2026111708', '2026111709'].includes(id)))
+    return '/activity-assets/yishuhuanfu/icon.png'
   if (activity.gameplayKey === 'muge')
     return '/activity-assets/muge/icon.png'
   if (activity.activityIds.some(id => ['2026111800', '2026111801'].includes(id)))
@@ -275,8 +277,6 @@ function activityIconSrc(activity: ActivityDirectoryItemDto) {
     return '/activity-assets/pet-diary/S3Open_dog_1.png'
   if (activity.gameplayKey === 'milk')
     return '/activity-assets/milk-tea/logo.png'
-  if (activity.gameplayKey === 'yishuhuanfu')
-    return '/activity-assets/yishuhuanfu/icon.png'
   if (activity.gameplayKey === 'wish' || activity.gameplayKey === 'happy')
     return `/activity-assets/autumn/${activity.gameplayKey}.png`
   return ''

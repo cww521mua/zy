@@ -6,7 +6,7 @@ export const PUSHOO_CHANNELS = new Set([
     'webhook', 'qmsg', 'serverchan', 'pushplus', 'pushplushxtrip',
     'dingtalk', 'wecom', 'bark', 'gocqhttp', 'onebot', 'atri',
     'pushdeer', 'igot', 'telegram', 'feishu', 'ifttt', 'wecombot',
-    'discord', 'wxpusher', 'meow',
+    'discord', 'wxpusher', 'meow', 'qqbot',
 ]);
 
 export function normalizePushChannel(input: Partial<OfflineReminderChannel>): OfflineReminderChannel {
@@ -21,9 +21,29 @@ export function normalizePushChannel(input: Partial<OfflineReminderChannel>): Of
     return { channel, endpoint, token, secret, enabled: input.enabled === true };
 }
 
+/**
+ * QQ 官方机器人目标格式：<type>:<id>，type 支持 c2c / group / channel。
+ * 需要沙箱环境时在前面加 sandbox@，例如 sandbox@group:GROUP_OPENID。
+ */
+export const QQ_BOT_TARGET_PATTERN = /^(?:sandbox@)?(c2c|group|channel):([A-Za-z0-9_\-+=/.]{6,128})$/;
+
+export function parseQQBotTarget(input: unknown): { type: 'c2c' | 'group' | 'channel'; target: string; sandbox: boolean } | null {
+    const text = String(input ?? '').trim();
+    const matched = QQ_BOT_TARGET_PATTERN.exec(text);
+    if (!matched) return null;
+    return {
+        type: matched[1] as 'c2c' | 'group' | 'channel',
+        target: matched[2],
+        sandbox: text.startsWith('sandbox@'),
+    };
+}
+
 export function isPushChannelConfigured(entry: OfflineReminderChannel): boolean {
     // 邮箱渠道没有 token，接收地址存在 endpoint 里。
     if (entry.channel === 'email') return Boolean(entry.endpoint);
+    if (entry.channel === 'qqbot') {
+        return Boolean(parseQQBotTarget(entry.endpoint) && entry.token && entry.secret);
+    }
     return Boolean(entry.channel === 'webhook' || entry.channel === 'dingtalk' ? entry.endpoint : entry.token);
 }
 

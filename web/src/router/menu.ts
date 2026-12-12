@@ -55,6 +55,13 @@ export const menuRoutes: MenuItem[] = [
     component: () => import('@/views/Analytics.vue'),
   },
   {
+    path: 'leaderboard',
+    name: 'leaderboard',
+    label: '排行榜',
+    icon: 'i-carbon-trophy',
+    component: () => import('@/views/Leaderboard.vue'),
+  },
+  {
     path: 'solar-calendar',
     name: 'solar-calendar',
     label: '节令日历',
@@ -77,18 +84,30 @@ export const menuRoutes: MenuItem[] = [
   },
 ]
 
-export const ranchMenuRoutes: MenuItem[] = [
-  { path: 'ranch', name: 'ranch-dashboard', label: '概览', icon: 'i-carbon-dashboard', component: () => import('@/views/RanchOverview.vue'), meta: { gameSpace: 'ranch' } },
+export const ranchMenuRoutes: MenuItem[] = [  { path: 'ranch', name: 'ranch-dashboard', label: '概览', icon: 'i-carbon-dashboard', component: () => import('@/views/RanchOverview.vue'), meta: { gameSpace: 'ranch' } },
   { path: 'ranch/personal', name: 'ranch-personal', label: '个人', icon: 'i-carbon-sprout', component: () => import('@/views/Ranch.vue'), meta: { gameSpace: 'ranch', ranchSection: 'personal' } },
   { path: 'ranch/illustrated', name: 'ranch-illustrated', label: '图鉴', icon: 'i-carbon-book', component: () => import('@/views/Ranch.vue'), meta: { gameSpace: 'ranch', ranchSection: 'illustrated' } },
   { path: 'ranch/activity', name: 'ranch-activity-center', label: '活动', icon: 'i-carbon-gift', component: () => import('@/views/Ranch.vue'), meta: { gameSpace: 'ranch', ranchSection: 'activity' } },
   { path: 'ranch/friends', name: 'ranch-friends', label: '好友', icon: 'i-carbon-user-multiple', component: () => import('@/views/Ranch.vue'), meta: { gameSpace: 'ranch', ranchSection: 'friends' } },
   { path: 'ranch/strategy', name: 'ranch-strategy', label: '策略', icon: 'i-carbon-settings-adjust', component: () => import('@/views/RanchStrategy.vue'), meta: { gameSpace: 'ranch' } },
+  { path: 'ranch/analytics', name: 'ranch-analytics', label: '分析', icon: 'i-carbon-chart-line', component: () => import('@/views/RanchAnalytics.vue'), meta: { gameSpace: 'ranch' } },
   { path: 'ranch/game-mall', name: 'ranch-game-mall', label: '游戏商城', icon: 'i-carbon-shopping-cart', component: () => import('@/views/Ranch.vue'), meta: { gameSpace: 'ranch', ranchSection: 'mall' } },
   { path: 'ranch/settings', name: 'ranch-Settings', label: '设置', icon: 'i-carbon-settings', component: () => import('@/views/Settings.vue'), meta: { gameSpace: 'ranch' } },
 ]
 
-export const allMenuRoutes = [...menuRoutes, ...ranchMenuRoutes]
+/** 仅超级管理员可见的页面：不进侧栏公共菜单，由 Sidebar 按角色追加。 */
+export const adminMenuRoutes: MenuItem[] = [
+  {
+    path: 'admin/security',
+    name: 'admin-security',
+    label: '安全审计',
+    icon: 'i-carbon-security',
+    component: () => import('@/views/SecurityAudit.vue'),
+    meta: { adminOnly: true } as any,
+  },
+]
+
+export const allMenuRoutes = [...menuRoutes, ...ranchMenuRoutes, ...adminMenuRoutes]
 export function getSpaceMenu(inRanch: boolean) {
   return inRanch ? ranchMenuRoutes : menuRoutes
 }

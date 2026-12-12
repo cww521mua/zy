@@ -10,6 +10,7 @@ const { getAutomation, getRanchFriendBlacklist } = require('../../models/store')
 const { inScene, isUnlocked } = require('./transport');
 const { loadRaw, isPendingShed, shedAwaitingActivation, snapshot, inventory, catalog, market, readMarketRotation, balance } = require('./state');
 const { cubMap, quantity } = require('./model');
+const { getRankingStats } = require('./rankings');
 const { prepareAction, operate } = require('./actions');
 const { getServerTimeSec, log, randomDelay } = require('../../utils/utils');
 const { getShopGoodsById } = require('../../config/gameConfig');
@@ -33,8 +34,6 @@ let ownRecheckUsed = false;
 const completedPhases = new Set<string>();
 const completedSteps = new Set<string>();
 const pendingBookKinds = new Set<'normal' | 'giant'>();
-const BOOK_CHECK_INTERVAL_MS = 5 * 60_000;
-let nextBookCheckAt = 0;
 let shedCheckPending = true;
 let shedNotifyRevision = 0;
 const PATROL_SLICE_MS = 5000;
@@ -145,13 +144,13 @@ function getRoutineState(): any {
             'ranch_task', 'ranch_illustrated', 'ranch_share', 'ranch_daily_benefit', 'ranch_activate_shed', 'ranch_grass_buy',
             'ranch_market_organic', ...RANCH_MARKET_SWITCH_KEYS, 'ranch_stroke', 'ranch_friend_mosquito',
         ].includes(key) && auto[key]);
-    const routineDue = work || auto.ranch_activate_shed && shedCheckPending || auto.ranch_illustrated && (pendingBookKinds.size > 0 || Date.now() >= nextBookCheckAt)
+    const routineDue = work || auto.ranch_activate_shed && shedCheckPending || auto.ranch_illustrated && pendingBookKinds.size > 0
         || auto.ranch_task && due(daily.getTaskRoutineState()) || auto.ranch_share && due(daily.getShareRoutineState())
         || auto.ranch_daily_benefit && due(daily.getBenefitRoutineState());
     const pending = routineDue || isRanchMarketEnabled(auto) && marketCheckPending;
     return {
         doneToday: !pending,
-        nextCheckAt: pending ? nextCheckAt : Math.min(strokeReset || Infinity, mosquitoReset || Infinity, auto.ranch_illustrated ? nextBookCheckAt : Infinity),
+        nextCheckAt: pending ? nextCheckAt : Math.min(strokeReset || Infinity, mosquitoReset || Infinity),
     };
 }
 
@@ -162,6 +161,27 @@ function selectAnimal(goods: any[], settings: RanchAutomationConfig, kind: numbe
         && good.animal.husbandry_type === (kind === 1 ? '窝' : '棚') && good.price.id === 1007 && BigInt(good.price.count) > 0n);
     if (strategy === 'preferred') return candidates.find(good => good.animal.id === preferred);
     const level = (good: any) => Number(getShopGoodsById(Number(good.id))?.conds?.match(/:(\d+)$/)?.[1] || good.requiredLevel || 0);
+
+    // 智能策略：按单位时间经验快速升级，或按单位时间金币最大化收益。
+    if (strategy === 'max_exp' || strategy === 'max_gold') {
+        const levelMap = new Map<number, number>();
+        for (const good of goods || []) {
+            const animalId = Number(good?.animal?.id) || 0;
+            if (animalId) levelMap.set(animalId, level(good));
+        }
+        const scores = getRankingStats(strategy === 'max_exp' ? 'exp' : 'gold', levelMap);
+        return candidates.slice().sort((a, b) => {
+            const idA = Number(a.animal.id);
+            const idB = Number(b.animal.id);
+            const statA = scores.get(idA);
+            const statB = scores.get(idB);
+            return (statB?.score ?? -1) - (statA?.score ?? -1)
+                || (statA?.cycleSec ?? 0) - (statB?.cycleSec ?? 0)
+                || level(b) - level(a)
+                || idB - idA;
+        })[0];
+    }
+
     return candidates.sort((a, b) => level(b) - level(a) || b.animal.id - a.animal.id)[0];
 }
 
@@ -376,12 +396,6 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
             });
 
             // 成熟动物腾栏后，在补栏前核对一次。让路时保留尚未核对的图鉴。
-            // 巨大图鉴没有可靠的奖励通知；定期重新报价，兼顾登录前已可领的档位。
-            if (enabled('ranch_illustrated') && Date.now() >= nextBookCheckAt) {
-                nextBookCheckAt = Date.now() + BOOK_CHECK_INTERVAL_MS;
-                pendingBookKinds.add('normal');
-                pendingBookKinds.add('giant');
-            }
             for (const kind of ['normal', 'giant'] as const) {
                 if (!enabled('ranch_illustrated') || !pendingBookKinds.delete(kind)) continue;
                 completedSteps.delete(`claimIllustrated:${JSON.stringify({ kind })}`);
@@ -558,11 +572,6 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
                                     ownRecheckUsed = false;
                                     log('牧场', `${nickname || friend.name}：${outcome.notice}`, {
                                         module: 'ranch', event: `ranch_${outcome.action}`, result: confirmed ? 'ok' : 'skipped',
-                                        // 供 QQ 机器人推送补好友头像/名字（偷取、清理、助产、抚摸、放蚊子共用）
-                                        friendGid: friend.gid, friendName: nickname || friend.name,
-                                        // 清理好友牧场：蚊子/污物拆分，推送里显示成 🦟×n 💩×n
-                                        hazardMosquito: outcome.hazardCounts ? outcome.hazardCounts.mosquito : undefined,
-                                        hazardDirt: outcome.hazardCounts ? outcome.hazardCounts.dirt : undefined,
                                     });
                                 }, pendingFriend.progress);
                                 Object.assign(times, result.times);
@@ -593,7 +602,7 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
             lastCycleEndAt = Date.now();
             const bookDue = enabled('ranch_illustrated') && pendingBookKinds.size > 0;
             const shedDue = enabled('ranch_activate_shed') && shedCheckPending && shedNotifyAtStart !== shedNotifyRevision;
-            const nextRoutine = Math.min(nextCheckAt, nextActionAt, enabled('ranch_illustrated') ? nextBookCheckAt : Infinity, cycleChanged ? lastCycleEndAt + 30_000 : Infinity);
+            const nextRoutine = Math.min(nextCheckAt, nextActionAt, cycleChanged ? lastCycleEndAt + 30_000 : Infinity);
             nextCheckAt = Math.max(lastCycleEndAt + SCENE_REENTRY_MS, bookDue || shedDue ? lastCycleEndAt : nextRoutine);
             retryAt = 0;
             resetCycle();
@@ -620,7 +629,6 @@ module.exports = {
         lastMarketBalances.clear();
         friendRetryAt.clear();
         shedCheckPending = true;
-        nextBookCheckAt = 0;
         shedNotifyRevision++;
         retryAt = 0;
         resetCycle();

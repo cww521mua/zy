@@ -4,7 +4,8 @@ import { NModal } from 'naive-ui/es/modal'
 import { NRadio, NRadioGroup } from 'naive-ui/es/radio'
 import { NTab, NTabs } from 'naive-ui/es/tabs'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import api, { getApiErrorMessage } from '@/api'
+import api, { getApiErrorMessage, getApiRetryAfterMs } from '@/api'
+import QqCapturePanel from '@/components/QqCapturePanel.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
@@ -20,13 +21,15 @@ const emit = defineEmits(['close', 'saved'])
 
 const loading = ref(false)
 const errorMessage = ref('')
-const activeLoginTab = ref<'code' | 'wx_qr' | 'qq_qr'>('code')
+const activeLoginTab = ref<'code' | 'wx_qr' | 'qq_qr' | 'qq_capture'>('code')
 const loginSettingsLoaded = ref(false)
 const loginSettings = ref({
   wechatQrLogin: true,
   qqQrLogin: false,
   napCatEndpoint: '',
   napCatSignature: '',
+  qqCaptureEnabled: false,
+  qqCaptureApiUrl: '',
 })
 let loginSettingsRequestVersion = 0
 const wxTaskId = ref('')
@@ -107,6 +110,42 @@ const qqStatus = ref('')
 const qqError = ref('')
 const qqLoading = ref(false)
 const qqQrUrl = ref('')
+const qqQrUnavailable = ref(false)
+/**
+ * 二维码取码冷却。
+ * NapCat 取码要走 WebUI → QQ 内核，内核未就绪时一次失败要等 10s（QRCode Get Error），
+ * 期间重复点「刷新二维码」只会把工作流锁占死，后面全变 WORKFLOW_BUSY。
+ * 这里统一冷却：失败后按钮显示剩余秒数，倒计时结束前不发请求。
+ */
+const QQ_COOLDOWN_SECONDS = 10
+const qqCooldownLeft = ref(0)
+// 手动「初始化扫码」进行中：按钮显示 loading，避免连点打出多次重置。
+const qqInitLoading = ref(false)
+// 手动初始化触发重启后，倒计时结束自动再取一次码，省得用户再点一下。
+let qqAutoRefreshAfterInit = false
+let qqCooldownTimer: ReturnType<typeof setInterval> | undefined
+function stopQqCooldown() {
+  if (qqCooldownTimer) {
+    clearInterval(qqCooldownTimer)
+    qqCooldownTimer = undefined
+  }
+  qqCooldownLeft.value = 0
+}
+function startQqCooldown(seconds = QQ_COOLDOWN_SECONDS) {
+  qqCooldownLeft.value = Math.max(1, Math.ceil(seconds))
+  if (qqCooldownTimer)
+    return
+  qqCooldownTimer = setInterval(() => {
+    qqCooldownLeft.value = Math.max(0, qqCooldownLeft.value - 1)
+    if (qqCooldownLeft.value <= 0) {
+      stopQqCooldown()
+      if (qqAutoRefreshAfterInit) {
+        qqAutoRefreshAfterInit = false
+        void startQqLogin()
+      }
+    }
+  }, 1000)
+}
 let qqPollTimer: ReturnType<typeof setTimeout> | undefined
 let qqFlowVersion = 0
 let qqPollController: AbortController | undefined
@@ -117,6 +156,7 @@ let qrNameSubmitTimer: ReturnType<typeof setTimeout> | undefined
 
 const wechatQrLoginEnabled = computed(() => loginSettingsLoaded.value && loginSettings.value.wechatQrLogin)
 const qqQrLoginEnabled = computed(() => loginSettingsLoaded.value && loginSettings.value.qqQrLogin)
+const qqCaptureEnabled = computed(() => loginSettingsLoaded.value && loginSettings.value.qqCaptureEnabled)
 
 // 表单数据
 const form = reactive({
@@ -154,6 +194,22 @@ async function addAccount(data: any, isRelogin = false) {
   }
 
   return false
+}
+
+// QQ 自动抓包拿到 Code 后直接建号，好友 GID 顺带落库。
+async function handleCaptureImported(payload: any) {
+  const code = String(payload?.code || '').trim()
+  if (!code) {
+    errorMessage.value = '抓包结果里没有登录 Code，请重新开始'
+    return
+  }
+  await addAccount({
+    name: form.name.trim() || String(payload?.name || '').trim() || 'QQ 抓包账号',
+    code,
+    platform: 'qq',
+    loginType: 'qq_capture',
+    knownFriendGids: Array.isArray(payload?.friendGids) ? payload.friendGids : undefined,
+  }, !!props.editData)
 }
 
 function clearQrNameSubmitTimer() {
@@ -267,6 +323,8 @@ async function loadLoginSettings() {
       qqQrLogin: typeof data?.qqQrLogin === 'boolean' ? data.qqQrLogin : false,
       napCatEndpoint: typeof data?.napCatEndpoint === 'string' ? data.napCatEndpoint : '',
       napCatSignature: typeof data?.napCatSignature === 'string' ? data.napCatSignature : '',
+      qqCaptureEnabled: data?.qqCaptureEnabled === true,
+      qqCaptureApiUrl: typeof data?.qqCaptureApiUrl === 'string' ? data.qqCaptureApiUrl : '',
     }
   }
   catch {
@@ -278,6 +336,8 @@ async function loadLoginSettings() {
       qqQrLogin: false,
       napCatEndpoint: '',
       napCatSignature: '',
+      qqCaptureEnabled: false,
+      qqCaptureApiUrl: '',
     }
   }
   finally {
@@ -516,6 +576,7 @@ function resetQqLogin() {
   qqStatus.value = ''
   qqError.value = ''
   qqQrUrl.value = ''
+  qqQrUnavailable.value = false
   qqLoading.value = false
   qqPendingCode = ''
   clearQrNameSubmitTimer()
@@ -661,6 +722,7 @@ async function startQqLogin() {
     return
   }
   resetQqLogin()
+  qqQrUnavailable.value = false
   const flowVersion = qqFlowVersion
   qqLoading.value = true
   try {
@@ -679,8 +741,29 @@ async function startQqLogin() {
     void pollQqLogin(taskId, flowVersion)
   }
   catch (error: any) {
-    if (flowVersion === qqFlowVersion)
+    if (flowVersion === qqFlowVersion) {
       qqError.value = getApiErrorMessage(error, 'QQ 登录二维码获取失败')
+      // 优先用后端给的 retryAfterMs（WORKFLOW_BUSY 会带精确剩余时间），没有则用默认冷却。
+      const retryMs = getApiRetryAfterMs(error)
+      const errorCode = String(((error as any)?.response?.data?.errorCode) || (error as any)?.code || '').toUpperCase()
+      // NapCat 没装或连不上时，任何错误码都不要再进自动重试；
+      // 否则倒计时一到就再次失败，页面会堆满「取码失败 / 冷却中 / 请等待 N 秒」。
+      const napcatFailure = errorCode.startsWith('NAPCAT_') || /NapCat/i.test(qqError.value)
+      if (napcatFailure) {
+        qqAutoRefreshAfterInit = false
+        stopQqCooldown()
+        qqQrUnavailable.value = true
+        // 已经有明确的不可用提示，底层原文（NapCat 接口返回失败）不再重复展示。
+        qqError.value = ''
+        qqStatus.value = qqCaptureEnabled.value
+          ? 'QQ 扫码内核不可用，请改用「QQ抓包」登录'
+          : 'QQ 扫码内核不可用，请检查 NapCat 是否已安装'
+      }
+      else {
+        startQqCooldown(retryMs > 0 ? Math.ceil(retryMs / 1000) : QQ_COOLDOWN_SECONDS)
+        qqStatus.value = '取码失败'
+      }
+    }
   }
   finally {
     if (flowVersion === qqFlowVersion)
@@ -722,6 +805,8 @@ watch(activeLoginTab, (tab) => {
   else if (tab === 'qq_qr' && qqQrLoginEnabled.value && !qqTaskId.value)
     void startQqLogin()
   else if (tab === 'qq_qr' && !qqQrLoginEnabled.value)
+    activeLoginTab.value = 'code'
+  else if (tab === 'qq_capture' && !qqCaptureEnabled.value)
     activeLoginTab.value = 'code'
   if (tab !== 'wx_qr')
     resetWxLogin()
@@ -767,15 +852,18 @@ onBeforeUnmount(() => {
           {{ errorMessage }}
         </div>
 
-        <NTabs v-if="loginSettingsLoaded" v-model:value="activeLoginTab" class="mb-4" type="line">
+        <NTabs v-if="loginSettingsLoaded" v-model:value="activeLoginTab" class="login-tabs mb-4" type="line">
           <NTab name="code">
-            输入 Code 登录
+            Code
           </NTab>
           <NTab v-if="wechatQrLoginEnabled" name="wx_qr">
-            微信扫码登录
+            微信扫码
           </NTab>
           <NTab v-if="qqQrLoginEnabled" name="qq_qr">
-            QQ扫码登录
+            QQ扫码
+          </NTab>
+          <NTab v-if="qqCaptureEnabled" name="qq_capture">
+            QQ抓包
           </NTab>
         </NTabs>
 
@@ -840,6 +928,19 @@ onBeforeUnmount(() => {
             </p>
           </div>
           <div class="min-h-64 flex flex-col items-center justify-center gap-3">
+            <div v-if="wxChannels.length > 1" class="flex items-center gap-2 text-sm">
+              <span class="opacity-70">扫码渠道</span>
+              <select
+                v-model="wxChannel"
+                class="rounded-md border border-[color:var(--ui-border)] bg-[color:var(--ui-surface-solid)] px-2 py-1 text-sm"
+                :disabled="wxLoading"
+                @change="wxChannel && startWxLogin()"
+              >
+                <option v-for="item in wxChannels" :key="item.id" :value="item.id">
+                  {{ item.label }}
+                </option>
+              </select>
+            </div>
             <div v-if="wxQrUrl" class="bg-white p-2">
               <img :src="wxQrUrl" alt="微信登录二维码" class="h-52 w-52">
             </div>
@@ -873,20 +974,45 @@ onBeforeUnmount(() => {
             <div v-if="qqQrUrl" class="bg-white p-2">
               <img :src="qqQrUrl" alt="QQ登录二维码" class="h-52 w-52">
             </div>
-            <div v-else class="h-52 w-52 flex items-center justify-center text-sm opacity-60">
-              {{ qqLoading ? '正在获取二维码...' : '二维码不可用' }}
+            <div v-else class="h-52 w-52 flex flex-col items-center justify-center gap-1 text-sm opacity-60">
+              <span class="i-carbon-qr-code text-3xl" />
+              <span>{{ qqLoading ? '正在获取二维码...' : (qqQrUnavailable ? 'QQ 扫码不可用' : '二维码不可用') }}</span>
             </div>
             <p class="text-sm" :style="{ color: 'var(--theme-text)' }">
               {{ qqStatus }}
             </p>
-            <p v-if="qqError" class="text-sm text-red-500">
+            <p v-if="qqCooldownLeft > 0" class="text-sm text-amber-600">
+              <span class="i-carbon-time mr-1 inline-block align-middle" />
+              冷却中，{{ qqCooldownLeft }} 秒后可重新获取二维码
+            </p>
+            <p v-if="qqError && !qqQrUnavailable" class="text-sm text-red-500">
               {{ qqError }}
             </p>
           </div>
           <div class="flex justify-end gap-2">
-            <BaseButton variant="outline" :loading="qqLoading" @click="startQqLogin">
-              刷新二维码
+            <BaseButton v-if="qqQrUnavailable && qqCaptureEnabled" variant="primary" @click="activeLoginTab = 'qq_capture'">
+              改用 QQ抓包
             </BaseButton>
+            <BaseButton v-if="!qqQrUnavailable" variant="outline" :loading="qqInitLoading" :disabled="qqInitLoading || qqLoading" @click="initQqLoginCore">
+              {{ qqInitLoading ? '初始化中…' : '初始化扫码' }}
+            </BaseButton>
+            <BaseButton v-if="!qqQrUnavailable" variant="outline" :loading="qqLoading" :disabled="qqCooldownLeft > 0 || qqInitLoading" @click="startQqLogin">
+              {{ qqCooldownLeft > 0 ? `刷新二维码 (${qqCooldownLeft}s)` : '刷新二维码' }}
+            </BaseButton>
+            <BaseButton variant="outline" @click="close">
+              取消
+            </BaseButton>
+          </div>
+        </div>
+        <div v-else-if="activeLoginTab === 'qq_capture'" class="space-y-4" role="tabpanel" aria-label="QQ自动抓包登录">
+          <BaseInput
+            v-model="form.name"
+            label="账号备注（可留空）"
+            placeholder="留空时使用抓包到的昵称"
+            class="farm-input"
+          />
+          <QqCapturePanel @captured="handleCaptureImported" />
+          <div class="flex justify-end gap-2">
             <BaseButton variant="outline" @click="close">
               取消
             </BaseButton>
@@ -904,5 +1030,14 @@ onBeforeUnmount(() => {
 
 .account-modal-content {
   max-height: calc(90vh - 100px);
+}
+
+/* 四个登录页签挤在 448px 弹窗里，缩短标签并收紧内边距，避免横向溢出。 */
+.login-tabs :deep(.n-tabs-tab) {
+  padding: 0 8px;
+}
+
+.login-tabs :deep(.n-tabs-tab__label) {
+  font-size: 12px;
 }
 </style>

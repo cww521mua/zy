@@ -9,13 +9,4 @@ command -v node >/dev/null 2>&1 || {
     exit 1
 }
 
-# 兼容旧参数：--prebuilt 等价于 service-control 的 --skip-build（直接用已入库产物）。
-args=()
-for arg in "$@"; do
-    case "$arg" in
-        --prebuilt) args+=("--skip-build") ;;
-        *) args+=("$arg") ;;
-    esac
-done
-
-exec node "$SCRIPT_DIR/tools/service-control.mjs" start "${args[@]}"
+exec node "$SCRIPT_DIR/tools/service-control.mjs" start "$@"

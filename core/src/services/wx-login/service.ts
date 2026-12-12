@@ -12,6 +12,9 @@ import {
     requestTokenRefresh,
 } from './channels/credentials';
 import { getNativeWxLoginCode } from './native-protocol';
+import type { WxCredentialCheckpoint, WxCredentialRefreshOptions, WxCredentialRefreshResult, WxCredentialSnapshot } from './types';
+
+const { sanitizeWxCredentialError } = require('./credential-errors');
 
 const QR_IMAGE_BASE = 'https://open.weixin.qq.com/connect/qrcode/';
 const QR_POLL_URL = 'https://long.open.weixin.qq.com/connect/l/qrconnect';
@@ -43,6 +46,7 @@ export interface WxLoginSession {
     uuid: string;
     oauthCode?: string;
     openid?: string;
+    unionid?: string;
     nickname?: string;
     loginBuffer?: string;
     refreshtoken?: string;

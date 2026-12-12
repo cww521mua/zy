@@ -96,13 +96,14 @@ function normalizeAccount(raw: any): Account {
 }
 
 function addOrUpdateAccount(acc: Partial<Account> & { avatarUrl?: string; openid?: string }): AccountsData {
-    const { ensureAccountConfig } = require('./account-config');
+    const { ensureAccountConfig, setKnownFriendGids } = require('./account-config');
     const data = getAccounts();
     let touchedAccountId = '';
     const source: any = acc || {};
     const cleanAccount: any = {};
     for (const key of [
         'id', 'name', 'code', 'platform', 'uin', 'qq', 'avatar', 'avatarUrl', 'nick',
+        'ownerId', 'knownFriendGids',
         'wxid', 'openid', 'refreshtoken', 'accesstoken', 'loginBuffer', 'wxLoginProvider', 'wxLoginGuid',
         'expires_in', 'expires_at', 'wxCredentialRefreshedAt', 'wxCredentialLastAttemptAt', 'wxCredentialRefreshError',
         'wxCredentialNeedsRescan',
@@ -181,6 +182,10 @@ function addOrUpdateAccount(acc: Partial<Account> & { avatarUrl?: string; openid
     }
     if (touchedAccountId) {
         ensureAccountConfig(touchedAccountId);
+        // QQ 自动抓包会顺带拿到好友 GID，建号时直接落库，省掉首次巡查同步。
+        if (Array.isArray(source.knownFriendGids) && source.knownFriendGids.length) {
+            setKnownFriendGids(touchedAccountId, source.knownFriendGids);
+        }
     }
     saveAccounts(data);
     return data;

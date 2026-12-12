@@ -1,4 +1,5 @@
 export {};
+const crypto = require('node:crypto');
 interface DeviceInfo {
     os: string;
     clientVersion: string;
@@ -16,12 +17,6 @@ interface DevicePreset {
     deviceInfo: DeviceInfo;
 }
 
-interface AutoCodeRefreshConfig {
-    /** 掉线重登：账号掉线后等待一段时间自动续期并重登。 */
-    offlineEnabled: boolean;
-    offlineDelaySeconds: number;
-}
-
 interface SystemConfig {
     serverUrl: string;
     clientVersion: string;
@@ -32,8 +27,6 @@ interface SystemConfig {
     os: string;
     timeZone: string;
     deviceInfo: DeviceInfo;
-    autoCodeRefresh?: AutoCodeRefreshConfig;
-    autoStartAccounts?: boolean;
 }
 
 interface RuntimeConfig extends SystemConfig {
@@ -196,6 +189,132 @@ const DEVICE_PRESETS: DevicePreset[] = [
             userAgent: 'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.47(0x18002f2c) NetType/WIFI Language/zh_CN',
         },
     },
+    {
+        id: 'iphone_18_pro_max',
+        name: 'iPhone 18 Pro Max',
+        description: 'iPhone 18 Pro Max（2026 新机）',
+        deviceInfo: {
+            os: 'iOS',
+            clientVersion: '',
+            sysSoftware: 'iOS 26.1',
+            network: 'wifi',
+            memory: '12288',
+            deviceId: 'iPhone19,3',
+            userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/23B85 MicroMessenger/8.0.62(0x18003e2c) NetType/WIFI Language/zh_CN',
+        },
+    },
+    {
+        id: 'iphone_18',
+        name: 'iPhone 18',
+        description: 'iPhone 18 标准版（2026 新机）',
+        deviceInfo: {
+            os: 'iOS',
+            clientVersion: '',
+            sysSoftware: 'iOS 26.0',
+            network: 'wifi',
+            memory: '8192',
+            deviceId: 'iPhone19,1',
+            userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/23A340 MicroMessenger/8.0.60(0x18003c2c) NetType/WIFI Language/zh_CN',
+        },
+    },
+    {
+        id: 'xiaomi_18_fold',
+        name: '小米 18 Fold',
+        description: '小米 18 Fold 折叠屏（2026 新机）',
+        deviceInfo: {
+            os: 'Android',
+            clientVersion: '',
+            sysSoftware: 'Android 16',
+            network: 'wifi',
+            memory: '16384',
+            deviceId: 'Xiaomi 18 Fold',
+            userAgent: 'Mozilla/5.0 (Linux; Android 16; 26098PN0CC Build/BP2A.260205.001) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36 XWEB/1310089 MMWEBSDK/20260201 MiniProgramEnv/android MicroMessenger/8.0.60.2680(0x28003c37) NetType/WIFI Language/zh_CN ABI/arm64',
+        },
+    },
+    {
+        id: 'redmi_k90',
+        name: 'REDMI K90',
+        description: 'REDMI K90 系列（2026 新机）',
+        deviceInfo: {
+            os: 'Android',
+            clientVersion: '',
+            sysSoftware: 'Android 15',
+            network: 'wifi',
+            memory: '12288',
+            deviceId: 'REDMI K90',
+            userAgent: 'Mozilla/5.0 (Linux; Android 15; 2510DKN0CC Build/BP1A.251105.004) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36 XWEB/1300089 MMWEBSDK/20260101 MiniProgramEnv/android MicroMessenger/8.0.58.2680(0x28003a37) NetType/WIFI Language/zh_CN ABI/arm64',
+        },
+    },
+    {
+        id: 'huawei_pura_x_max',
+        name: '华为 Pura X Max',
+        description: '华为 Pura X Max（2026 新机）',
+        deviceInfo: {
+            os: 'Android',
+            clientVersion: '',
+            sysSoftware: 'HarmonyOS 6.0',
+            network: 'wifi',
+            memory: '16384',
+            deviceId: 'HUAWEI Pura X Max',
+            userAgent: 'Mozilla/5.0 (Linux; Android 15; HUAWEI Pura X Max Build/HarmonyOS 6.0) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36 XWEB/1300089 MMWEBSDK/20260101 MiniProgramEnv/android MicroMessenger/8.0.58.2680(0x28003a37) NetType/WIFI Language/zh_CN ABI/arm64',
+        },
+    },
+    {
+        id: 'oppo_find_x9',
+        name: 'OPPO Find X9',
+        description: 'OPPO Find X9 系列（2026 新机）',
+        deviceInfo: {
+            os: 'Android',
+            clientVersion: '',
+            sysSoftware: 'Android 15',
+            network: 'wifi',
+            memory: '12288',
+            deviceId: 'OPPO Find X9',
+            userAgent: 'Mozilla/5.0 (Linux; Android 15; PKG110 Build/AP3A.240905.004) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36 XWEB/1300089 MMWEBSDK/20260101 MiniProgramEnv/android MicroMessenger/8.0.58.2680(0x28003a37) NetType/WIFI Language/zh_CN ABI/arm64',
+        },
+    },
+    {
+        id: 'vivo_x300',
+        name: 'vivo X300',
+        description: 'vivo X300 系列（2026 新机）',
+        deviceInfo: {
+            os: 'Android',
+            clientVersion: '',
+            sysSoftware: 'Android 15',
+            network: 'wifi',
+            memory: '12288',
+            deviceId: 'vivo X300',
+            userAgent: 'Mozilla/5.0 (Linux; Android 15; V2509A Build/BP1A.251105.004) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36 XWEB/1300089 MMWEBSDK/20260101 MiniProgramEnv/android MicroMessenger/8.0.58.2680(0x28003a37) NetType/WIFI Language/zh_CN ABI/arm64',
+        },
+    },
+    {
+        id: 'honor_magic8_pro',
+        name: '荣耀 Magic8 Pro',
+        description: '荣耀 Magic8 Pro（2026 新机）',
+        deviceInfo: {
+            os: 'Android',
+            clientVersion: '',
+            sysSoftware: 'Android 15',
+            network: 'wifi',
+            memory: '12288',
+            deviceId: 'HONOR Magic8 Pro',
+            userAgent: 'Mozilla/5.0 (Linux; Android 15; MBI-AN10 Build/BP1A.251105.004) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36 XWEB/1300089 MMWEBSDK/20260101 MiniProgramEnv/android MicroMessenger/8.0.58.2680(0x28003a37) NetType/WIFI Language/zh_CN ABI/arm64',
+        },
+    },
+    {
+        id: 'galaxy_s26_ultra',
+        name: 'Galaxy S26 Ultra',
+        description: '三星 Galaxy S26 Ultra（2026 新机）',
+        deviceInfo: {
+            os: 'Android',
+            clientVersion: '',
+            sysSoftware: 'Android 16',
+            network: 'wifi',
+            memory: '16384',
+            deviceId: 'SM-S948U',
+            userAgent: 'Mozilla/5.0 (Linux; Android 16; SM-S948U Build/BP2A.260205.001) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36 XWEB/1310089 MMWEBSDK/20260201 MiniProgramEnv/android MicroMessenger/8.0.60.2680(0x28003c37) NetType/WIFI Language/zh_CN ABI/arm64',
+        },
+    },
 ];
 
 const DEFAULT_DEVICE_INFO: DeviceInfo = { ...DEVICE_PRESETS[0].deviceInfo, clientVersion: DEFAULT_CLIENT_VERSION };
@@ -210,29 +329,9 @@ const DEFAULT_SYSTEM_CONFIG: SystemConfig = {
     os: DEFAULT_DEVICE_INFO.os,
     timeZone: DEFAULT_TIME_ZONE,
     deviceInfo: { ...DEFAULT_DEVICE_INFO },
-    autoCodeRefresh: { offlineEnabled: true, offlineDelaySeconds: 60 },
-    autoStartAccounts: true,
 };
 
-/**
- * 账号在线配置归一化：掉线等待 1~86400 秒。
- *
- * 掉线重登默认开启：它只在账号已经掉线后动作，是把账号拉回来的自愈通道，
- * 不是常规运行策略。老配置里没有这个字段时按开启处理，只有明确保存过
- * false（用户在面板上关过）才保持关闭。
- */
-function normalizeAutoCodeRefresh(input: unknown): AutoCodeRefreshConfig {
-    const src: any = (input && typeof input === 'object') ? input : {};
-    const delay = Number(src.offlineDelaySeconds);
-    const hasFlag = src.offlineEnabled !== undefined && src.offlineEnabled !== null;
-    return {
-        offlineEnabled: hasFlag ? src.offlineEnabled === true : true,
-        offlineDelaySeconds: Number.isFinite(delay) ? Math.max(1, Math.min(86400, Math.round(delay))) : 60,
-    };
-}
-
 const CONFIG: RuntimeConfig = {
-    autoCodeRefresh: { ...DEFAULT_SYSTEM_CONFIG.autoCodeRefresh },
     serverUrl: DEFAULT_SYSTEM_CONFIG.serverUrl,
     clientVersion: DEFAULT_CLIENT_VERSION,
     clientVersionUpdatedAt: DEFAULT_CLIENT_VERSION_UPDATED_AT,
@@ -296,12 +395,6 @@ function updateRuntimeConfig(newConfig: Partial<SystemConfig>): void {
     if (newConfig.timeZone !== undefined) {
         CONFIG.timeZone = normalizeTimeZone(newConfig.timeZone);
     }
-    if (newConfig.autoCodeRefresh) {
-        CONFIG.autoCodeRefresh = normalizeAutoCodeRefresh(newConfig.autoCodeRefresh);
-    }
-    if (newConfig.autoStartAccounts !== undefined) {
-        CONFIG.autoStartAccounts = newConfig.autoStartAccounts === true;
-    }
     if (newConfig.deviceInfo) {
         CONFIG.deviceInfo = normalizeDeviceInfo(newConfig.deviceInfo);
         // 同步 os 与 clientVersion 到顶层
@@ -321,17 +414,11 @@ function getRuntimeConfig(): SystemConfig {
         os: CONFIG.os,
         timeZone: CONFIG.timeZone,
         deviceInfo: { ...CONFIG.deviceInfo },
-        autoCodeRefresh: { ...CONFIG.autoCodeRefresh },
-        autoStartAccounts: CONFIG.autoStartAccounts !== false,
     };
 }
 
 function getDefaultSystemConfig(): SystemConfig {
-    return {
-        ...DEFAULT_SYSTEM_CONFIG,
-        deviceInfo: { ...DEFAULT_DEVICE_INFO },
-        autoCodeRefresh: { ...DEFAULT_SYSTEM_CONFIG.autoCodeRefresh },
-    };
+    return { ...DEFAULT_SYSTEM_CONFIG, deviceInfo: { ...DEFAULT_DEVICE_INFO } };
 }
 
 function getDevicePresets(): DevicePreset[] {
@@ -339,6 +426,18 @@ function getDevicePresets(): DevicePreset[] {
         ...p,
         deviceInfo: { ...p.deviceInfo, clientVersion: CONFIG.clientVersion },
     }));
+}
+
+/** 每个账号固定用一台不同设备：按账号 ID 选预设，再随机化 deviceId，保证不重复。 */
+function generateRandomDeviceInfo(accountId: unknown): DeviceInfo {
+    const id = String(accountId || '').trim() || '0';
+    const digest = crypto.createHash('sha256').update(id).digest();
+    const preset = DEVICE_PRESETS[digest[0] % DEVICE_PRESETS.length];
+    const device = normalizeDeviceInfo({ ...preset.deviceInfo });
+    const suffix = crypto.randomBytes(5).toString('hex').toUpperCase();
+    device.deviceId = `${device.deviceId}-${suffix}`;
+    device.clientVersion = CONFIG.clientVersion || DEFAULT_CLIENT_VERSION;
+    return device;
 }
 
 function getTimeZoneOptions(): Array<{ value: string; label: string }> {
@@ -372,11 +471,11 @@ module.exports = {
     getRuntimeConfig,
     getDefaultSystemConfig,
     getDevicePresets,
+    normalizeDeviceInfo,
+    generateRandomDeviceInfo,
     getTimeZoneOptions,
     normalizeTimeZone,
     resolveClientVersion,
     resolveClientVersionUpdatedAt,
-    normalizeAutoCodeRefresh,
-    DEFAULT_AUTO_CODE_REFRESH: DEFAULT_SYSTEM_CONFIG.autoCodeRefresh,
     DEVICE_PRESETS,
 };

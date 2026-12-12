@@ -40,6 +40,19 @@ export function getApiErrorMessage(error: unknown, fallback = '请求失败'): s
   return normalizeApiErrorMessage(raw) || fallback
 }
 
+/**
+ * 读取后端给出的可重试等待时间（毫秒）。
+ * 扫码链路的 NapCat 工作流锁（WORKFLOW_BUSY）和内核未就绪（QRCode Get Error）都会带 retryAfterMs，
+ * 前端用它直接做倒计时，比固定写死一个秒数更准。
+ */
+export function getApiRetryAfterMs(error: unknown): number {
+  const candidate = error as any
+  const data = candidate?.response?.data
+    || (candidate && typeof candidate === 'object' ? candidate : null)
+  const raw = Number(data?.retryAfterMs ?? candidate?.retryAfterMs)
+  return Number.isFinite(raw) && raw > 0 ? raw : 0
+}
+
 api.interceptors.request.use((config) => {
   const token = tokenRef.value
   if (token) {

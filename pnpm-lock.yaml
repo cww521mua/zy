@@ -20,6 +20,9 @@ importers:
       '@qq-farm-bot/session-contract':
         specifier: workspace:*
         version: link:../packages/session-contract
+      '@tencent-connect/qqbot-connector':
+        specifier: 1.2.0
+        version: 1.2.0
       axios:
         specifier: ^1.6.0
         version: 1.13.5
@@ -42,7 +45,7 @@ importers:
         specifier: ^0.1.11
         version: 0.1.11
       qrcode:
-        specifier: ^1.5.4
+        specifier: 1.5.4
         version: 1.5.4
       socket.io:
         specifier: ^4.8.3
@@ -63,6 +66,9 @@ importers:
       '@types/node':
         specifier: ^24.10.1
         version: 24.10.13
+      '@types/qrcode':
+        specifier: 1.5.5
+        version: 1.5.5
       '@types/ws':
         specifier: ^8.18.1
         version: 8.18.1
@@ -913,6 +919,10 @@ packages:
     peerDependencies:
       eslint: ^9.0.0 || ^10.0.0
 
+  '@tencent-connect/qqbot-connector@1.2.0':
+    resolution: {integrity: sha512-FAOUCvgxP4M9UiYbHrtVgJ7BavSlh1CHJPjeEQuTAkP9MZ91lX4yATqv6I/lB9yp15nVq+G2DaGSSJwQTSoSsA==}
+    engines: {node: '>=18.0.0'}
+
   '@turbo/darwin-64@2.11.13':
     resolution: {integrity: sha512-5IT29i4j55E5O66+la7L8Y46ut7dFaNZqrgUIYYNtcpMt9Ql7aYnSQb/6tZ+prE2AfX1RBCAtRJE41txS2rG3w==}
     cpu: [x64]
@@ -990,6 +1000,9 @@ packages:
 
   '@types/nprogress@0.2.3':
     resolution: {integrity: sha512-k7kRA033QNtC+gLc4VPlfnue58CM1iQLgn1IMAU8VPHGOj7oIHPp9UlhedEnD/Gl8evoCjwkZjlBORtZ3JByUA==}
+
+  '@types/qrcode@1.5.5':
+    resolution: {integrity: sha512-CdfBi/e3Qk+3Z/fXYShipBT13OJ2fDO2Q2w5CIP5anLTLIndQG9z6P1cnm+8zCWSpm5dnxMFd/uREtb0EXuQzg==}
 
   '@types/qs@6.15.0':
     resolution: {integrity: sha512-JawvT8iBVWpzTrz3EGw9BTQFg3BQNmwERdKE22vlTxawwtbyUSlMppvZYKLZzB5zgACXdXxbD3m1bXaMqP/9ow==}
@@ -2954,6 +2967,10 @@ packages:
   pushoo@0.1.11:
     resolution: {integrity: sha512-04hFNwOK9LOj8XJ8sHoLB/kLVrrgCE4u2dL1YwSc6ee3vHk1sTIs98zQ6hb90HTucpUSB4yjXRuxuDAFxWZhbw==}
 
+  qrcode-terminal@0.12.0:
+    resolution: {integrity: sha512-EXtzRZmC+YGmGlDFbXKxQiMZNwCLEO6BANKXG4iCtSIM0yqc/pappSx3RIKr4r0uh5JsBckOXeKrB3Iz7mdQpQ==}
+    hasBin: true
+
   qrcode@1.5.4:
     resolution: {integrity: sha512-1ca71Zgiu6ORjHqFBDpnSMTR2ReToX4l1Au1VFLyVeBTFavzQnv5JxMFr3ukHVKpSrSA2MCk0lNJSykjUfz7Zg==}
     engines: {node: '>=10.13.0'}
@@ -4286,6 +4303,10 @@ snapshots:
       estraverse: 5.3.0
       picomatch: 4.0.3
 
+  '@tencent-connect/qqbot-connector@1.2.0':
+    dependencies:
+      qrcode-terminal: 0.12.0
+
   '@turbo/darwin-64@2.11.13':
     optional: true
 
@@ -4359,6 +4380,10 @@ snapshots:
       undici-types: 7.16.0
 
   '@types/nprogress@0.2.3': {}
+
+  '@types/qrcode@1.5.5':
+    dependencies:
+      '@types/node': 24.10.13
 
   '@types/qs@6.15.0': {}
 
@@ -6719,6 +6744,8 @@ snapshots:
       marked: 4.3.0
     transitivePeerDependencies:
       - debug
+
+  qrcode-terminal@0.12.0: {}
 
   qrcode@1.5.4:
     dependencies:

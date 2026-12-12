@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@qq-farm-bot/session-contract": "workspace:*",
+    "@tencent-connect/qqbot-connector": "1.2.0",
     "axios": "^1.6.0",
     "express": "^4.21.0",
     "long": "^5.3.2",
@@ -31,7 +32,7 @@
     "nodemailer": "^10.6.2",
     "protobufjs": "^8.0.0",
     "pushoo": "^0.1.11",
-    "qrcode": "^1.5.4",
+    "qrcode": "1.5.4",
     "socket.io": "^4.8.3",
     "winston": "^3.18.3",
     "ws": "^8.19.0"
@@ -40,6 +41,7 @@
     "@antfu/eslint-config": "^7.4.3",
     "@types/express": "^5.0.6",
     "@types/node": "^24.10.1",
+    "@types/qrcode": "1.5.5",
     "@types/ws": "^8.18.1",
     "eslint": "^9.39.1",
     "pkg": "^5.8.1",

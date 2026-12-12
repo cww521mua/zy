@@ -6,38 +6,21 @@ const { createYishuAutomation, isYishuAutomationEnabled } = require('../dist/ser
 // 以薯换福自动任务的纯逻辑测试：所有网关调用都用桩替换，只验证「什么时候发、发给谁、发几次」。
 const NOW_SEC = 1795573881;
 
-/**
- * 快照必须与真实 DTO 同形：蜜薯在 `sweetPotato.balance` 上（item_id=1032 蜜薯），
- * DTO 里没有顶层 `sweetPotatoBalance` 字段。旧桩用了不存在的顶层字段，正好把
- * 「自动任务每轮都判成没读到蜜薯」这个 bug 盖住了，所以这里按 DTO 生成。
- */
 function makeSnapshot(overrides = {}) {
-    const { sweetPotatoBalance, ...rest } = overrides || {};
     const base = {
         active: true,
         daily: { seedClaimed: false, shared: false, sharedToday: false },
-        sweetPotato: { balance: '0', balanceKnown: true },
-        luckCoin: { balance: '0', balanceKnown: true },
+        sweetPotatoBalance: '0',
         shop: { priceKnown: true, price: '111', bonus: '33', estimatedPrice: '144' },
         commission: { pending: '0', claimable: false, flag: '0' },
     };
-    const snapshot = {
+    return {
         ...base,
-        ...rest,
-        daily: { ...base.daily, ...(rest.daily || {}) },
-        shop: { ...base.shop, ...(rest.shop || {}) },
-        commission: { ...base.commission, ...(rest.commission || {}) },
-        sweetPotato: { ...base.sweetPotato, ...(rest.sweetPotato || {}) },
+        ...overrides,
+        daily: { ...base.daily, ...(overrides.daily || {}) },
+        shop: { ...base.shop, ...(overrides.shop || {}) },
+        commission: { ...base.commission, ...(overrides.commission || {}) },
     };
-    // 兼容旧写法的简写参数：sweetPotatoBalance: '500' / null 都映射到真实字段上。
-    if (sweetPotatoBalance !== undefined) {
-        snapshot.sweetPotato = {
-            ...snapshot.sweetPotato,
-            balance: sweetPotatoBalance === null ? null : String(sweetPotatoBalance),
-            balanceKnown: sweetPotatoBalance !== null,
-        };
-    }
-    return snapshot;
 }
 
 function makeShop(overrides = {}) {
@@ -79,13 +62,6 @@ function createHarness(options = {}) {
         },
         scanFriends: async (args) => {
             calls.push(['scanFriends', args]);
-            // scanLimitTruncates：复刻真实后端「先按 totalPrice 降序、再按 limit 截断」，
-            // 用来验证自动任务的 limit 会不会把最优价截在窗口外。
-            if (options.scanLimitTruncates) {
-                const limit = Number(args?.limit) || shops.length;
-                const sorted = [...shops].sort((a, b) => Number(b.totalPrice) - Number(a.totalPrice));
-                return { shops: sorted.slice(0, limit), scanned: Math.min(limit, sorted.length), candidateCount: sorted.length, pendingCount: Math.max(0, sorted.length - limit) };
-            }
             return { shops };
         },
         sell: async (friendGid, count, args) => {
@@ -93,7 +69,7 @@ function createHarness(options = {}) {
             if (options.sell) return options.sell(friendGid, count);
             return { count, price: '165', income: String(Number(count) * 165) };
         },
-        getServerTimeSec: () => options.nowSec ?? NOW_SEC,
+        getServerTimeSec: () => NOW_SEC,
         log: (module, message, meta) => logs.push({ module, message, meta }),
     });
     return {
@@ -135,20 +111,12 @@ test('daily seed and share claims run once, then skip on the server flags', asyn
     assert.deepEqual(harness.calls.find(entry => entry[0] === 'claimSeed')[1], { withSnapshot: false });
 
     const second = createHarness({
-        snapshot: makeSnapshot({ daily: { seedClaimed: true, shared: true, shareKeySaved: true } }),
+        snapshot: makeSnapshot({ daily: { seedClaimed: true, shared: true } }),
     });
     await second.automation.runYishuAutomation(ALL_ON);
     assert.deepEqual(second.calls.filter(entry => entry[0] !== 'getActivity').map(entry => entry[0]), []);
     // 每天只记一条跳过，不刷日志。
     assert.ok(second.logs.some(entry => entry.message.includes('今日红薯种子已经领过')));
-    assert.ok(second.logs.some(entry => entry.message.includes('标识也已落盘')));
-
-    // 已分享但标识没落盘：还要再补一次分享，只拿标识、没有奖励。
-    const keyless = createHarness({
-        snapshot: makeSnapshot({ daily: { seedClaimed: true, shared: true, shareKeySaved: false } }),
-    });
-    await keyless.automation.runYishuAutomation(ALL_ON);
-    assert.deepEqual(keyless.calls.filter(entry => entry[0] !== 'getActivity').map(entry => entry[0]), ['shareShop']);
 });
 
 test('commission is claimed only when the server says it is claimable', async () => {
@@ -283,33 +251,8 @@ test('friend price scan is throttled by the configured interval', async () => {
 
     // 第二轮在 30 分钟窗口内，直接复用上一轮的排序结果。
     assert.equal(harness.calls.filter(entry => entry[0] === 'scanFriends').length, 1);
-    // 自动卖薯至少扫 50 家（配置 20 会被抬到下限 50），
-    // 否则候选池超过 20 家时，窗口外的最优价永远轮不到。
-    assert.deepEqual(harness.calls.find(entry => entry[0] === 'scanFriends')[1], { limit: 50, force: true });
-});
-
-test('auto sell scans the whole pool so the best price outside the manual limit wins', async () => {
-    // 配置里手动比价上限设 20，但候选池里第 30 家才是最高价：自动任务至少要扫到 50 家才选得中。
-    const cheap = Array.from({ length: 29 }, (_, index) => makeShop({ gid: `20${index}`, name: `低价${index}`, totalPrice: '299', quota: '1000' }));
-    const best = makeShop({ gid: '372001', name: '凉柚与歌', totalPrice: '372', price: '141', bonus: '231', quota: '5030' });
-    // 真实后端会按 totalPrice 降序排序、再按 limit 截断，这里复刻同样行为：
-    // 若自动任务仍传 limit=20，372 会被截掉；抬到下限 50 才扫得到。
-    const harness = createHarness({
-        snapshot: makeSnapshot({ sweetPotatoBalance: '30' }),
-        shops: [...cheap, best],
-        scanLimitTruncates: true,
-    });
-
-    await harness.automation.runYishuAutomation({ ...ALL_ON, yishu_scan_friend_limit: 20 });
-
-    // 必须至少扫 50 家，而不是被配置的 20 截断。
-    assert.equal(harness.calls.find(entry => entry[0] === 'scanFriends')[1].limit, 50);
-    // 选中窗口外的最优价 372，而不是窗口内的 299。
-    assert.equal(harness.sells().length, 1);
-    assert.equal(harness.sells()[0][1], '372001');
-    assert.ok(harness.logs.some(entry => entry.message.includes('凉柚与歌') && entry.message.includes('372')));
-    // 比价明细日志要能看出候选池排名，便于线上排查「为什么选这家」。
-    assert.ok(harness.logs.some(entry => entry.message.includes('以薯换福比价：候选池') && entry.message.includes('凉柚与歌:372')));
+    // 比价只传好友数上限，force 由自动任务自己控制。
+    assert.deepEqual(harness.calls.find(entry => entry[0] === 'scanFriends')[1], { limit: 20, force: true });
 });
 
 test('an inactive activity window stops the whole round', async () => {
@@ -402,6 +345,76 @@ test('自动任务读快照时要求更硬的余额读取参数', async () => {
     assert.equal(read[1].balanceStaleMaxMs, 60 * 60 * 1000);
 });
 
+test('按线上真实快照结构读取蜜薯数量（sweetPotato.balance）', async () => {
+    // 线上快照没有顶层 sweetPotatoBalance，只有 sweetPotato.balance。
+    // 这里故意只给对象字段，锁住「字段名写错导致永远跳过卖薯」这个回归。
+    const snapshot = makeSnapshot();
+    delete snapshot.sweetPotatoBalance;
+    snapshot.sweetPotato = { id: '1032', balance: '500', count: '500' };
+    snapshot.luckCoin = { id: '1033', balance: '117', count: '117' };
+
+    const harness = createHarness({
+        snapshot,
+        shops: [makeShop({ gid: '1001', name: '112', totalPrice: '273', quota: '8000' })],
+        sell: (friendGid, count) => ({ count, price: '273', income: String(Number(count) * 273) }),
+    });
+
+    await harness.automation.runYishuAutomation(ALL_ON);
+
+    assert.deepEqual(harness.sells().map(entry => [entry[1], entry[2]]), [['1001', '500']]);
+    const summary = harness.logs.find(entry => entry.message.includes('本轮开始'));
+    assert.equal(summary.meta.sweetPotato, '500');
+    assert.equal(summary.meta.luckCoin, '117');
+});
+
+test('自己的铺子价格再高也排在好友之后', async () => {
+    // 贪心顺序是「好友都卖不进去才卖自己」。若按 totalPrice 统一排序，
+    // 自家铺子出价更高时会被排到最前，等于把货直接留在自己手里。
+    const harness = createHarness({
+        snapshot: makeSnapshot({ sweetPotato: { balance: '500' } }),
+        shops: [
+            makeShop({ gid: 'own', name: '我的铺子', own: true, totalPrice: '300', quota: '10000' }),
+            makeShop({ gid: '1001', name: '好友', totalPrice: '200', quota: '10000' }),
+        ],
+        sell: (friendGid, count) => ({ count, price: friendGid === 'own' ? '300' : '200', income: String(Number(count) * 200) }),
+    });
+
+    await harness.automation.runYishuAutomation(ALL_ON);
+
+    assert.deepEqual(harness.sells().map(entry => entry[1]), ['1001']);
+});
+
+test('领完种子会重新读一次快照，避免卖薯被「价格未知」跳过', async () => {
+    // 领种子之前服务端还没生成当日行情（priceKnown=false）。领完必须再读一次，
+    // 否则同一轮里的卖薯会拿着旧快照直接跳过，背包里的蜜薯要白等 10 分钟。
+    const calls = [];
+    const logs = [];
+    let reads = 0;
+    const { createYishuAutomation: create } = require('../dist/services/yishuhuanfu-auto');
+    const automation = create({
+        getActivity: async () => {
+            reads += 1;
+            // 第一次：还没领种子、没有行情；第二次：行情已生成。
+            return reads === 1
+                ? makeSnapshot({ shop: { priceKnown: false }, sweetPotato: { balance: '500' } })
+                : makeSnapshot({ shop: { priceKnown: true, price: '111', estimatedPrice: '144' }, sweetPotato: { balance: '500' }, daily: { seedClaimed: true, shared: true } });
+        },
+        claimSeed: async () => { calls.push('claimSeed'); return { count: '7' }; },
+        shareShop: async () => ({ count: '0', shareReported: true }),
+        claimCommission: async () => ({ amount: '0' }),
+        scanFriends: async () => { calls.push('scanFriends'); return { shops: [makeShop({ gid: '1001', quota: '10000' })] }; },
+        sell: async (friendGid, count) => { calls.push(['sell', friendGid, count]); return { count, price: '144', income: String(Number(count) * 144) }; },
+        getServerTimeSec: () => NOW_SEC,
+        log: (module, message, meta) => logs.push({ module, message, meta }),
+    });
+
+    await automation.runYishuAutomation({ ...ALL_ON, yishu_share: false, yishu_claim_commission: false });
+
+    assert.equal(reads, 2, '领种子后必须刷新快照');
+    assert.deepEqual(calls, ['claimSeed', 'scanFriends', ['sell', '1001', '500']]);
+    assert.ok(logs.some(entry => entry.message.includes('领取红薯种子 7 个')));
+});
+
 test('没读到蜜薯数量时把后端原因写进跳过日志', async () => {
     const harness = createHarness({
         snapshot: makeSnapshot({ sweetPotatoBalance: null, balanceError: 'itempb.ItemService.Bag timeout' }),
@@ -412,163 +425,44 @@ test('没读到蜜薯数量时把后端原因写进跳过日志', async () => {
     assert.ok(harness.logs.some(entry => entry.message.includes('这次没读到背包蜜薯数量（itempb.ItemService.Bag timeout）')));
 });
 
-// 回归：DTO 里蜜薯只在 sweetPotato.balance 上。旧实现读顶层 sweetPotatoBalance（永远 undefined），
-// 每轮都判成「没读到背包蜜薯数量」→ 有蜜薯也从不卖。这条测试用的快照就是真实 DTO 形状。
-test('按真实 DTO 形状读蜜薯数量并卖出（与红薯种子/果实无关）', async () => {
-    const snapshot = makeSnapshot({ sweetPotato: { balance: '6', balanceKnown: true } });
-    assert.equal('sweetPotatoBalance' in snapshot, false, 'DTO 没有顶层 sweetPotatoBalance');
-
-    const harness = createHarness({ snapshot, shops: [makeShop({ quota: '100', totalPrice: '165' })] });
-    await harness.automation.runYishuAutomation(ALL_ON);
-
-    const sells = harness.sells();
-    assert.equal(sells.length, 1, '真实 DTO 形状下必须卖出');
-    assert.equal(sells[0][2], '6', '卖的数量必须是蜜薯数量');
-    assert.ok(harness.logs.some(entry => String(entry.message).includes('卖出 6 个蜜薯')));
-});
-
-test('balanceKnown=false 时才跳过卖薯，且不把余额当 0 静默忽略', async () => {
+test('比价回包额度非法时换下一家，不打断整轮', async () => {
+    // quota 一旦出现非法值，BigInt 会直接抛错并冒到 runYishuTick 被静默吞掉，
+    // 连本轮后面的提成领取都被打断。这里必须只跳过这一家，整轮继续。
     const harness = createHarness({
-        snapshot: makeSnapshot({ sweetPotato: { balance: '9', balanceKnown: false } }),
-        shops: [makeShop({ quota: '100' })],
+        snapshot: makeSnapshot({ sweetPotato: { balance: '100' } }),
+        shops: [
+            makeShop({ gid: '3001', name: '坏回包', totalPrice: '300', quota: 'abc' }),
+            makeShop({ gid: '3002', name: '好铺子', totalPrice: '200', quota: '100' }),
+        ],
     });
-    await harness.automation.runYishuAutomation(ALL_ON);
 
-    assert.equal(harness.sells().length, 0);
-    assert.ok(harness.logs.some(entry => entry.message.includes('这次没读到背包蜜薯数量')));
+    await harness.automation.runYishuAutomation({ ...ALL_ON, yishu_share: false, yishu_claim_commission: false });
+
+    assert.deepEqual(harness.sells().map(entry => entry[1]), ['3002']);
+    assert.ok(harness.logs.some(entry => entry.message.includes('回包额度无效')));
 });
 
-test('旧形状快照（顶层 sweetPotatoBalance）仍能兼容，不会把自动任务打停', async () => {
+test('背包蜜薯数量过时（INSUFFICIENT）时停止卖薯，但提成照常领取', async () => {
+    // 快照说有 500 个、实际已被别处消耗：换任何铺子都一样，应该停止卖薯。
+    // 这是常态而非故障，记 skip 不记 error；且 sellSweetPotatoes 内部 return 不影响
+    // 外层继续领提成。
     const harness = createHarness({
-        snapshot: { active: true, sweetPotatoBalance: '4', daily: { seedClaimed: true, shared: true }, shop: { priceKnown: true } },
-        shops: [makeShop({ quota: '100' })],
-    });
-    await harness.automation.runYishuAutomation({ yishu_auto_sell: true, yishu_sell_fallback_own: true });
-
-    assert.equal(harness.sells().length, 1);
-    assert.equal(harness.sells()[0][2], '4');
-});
-
-test('本轮摘要日志带上蜜薯数量与是否读到', async () => {
-    const harness = createHarness({ snapshot: makeSnapshot({ sweetPotato: { balance: '0' } }), shops: [] });
-    await harness.automation.runYishuAutomation(ALL_ON);
-
-    const summary = harness.logs.find(entry => entry.message === '以薯换福自动本轮开始');
-    assert.ok(summary, '每轮必须留一条摘要');
-    assert.equal(summary.meta.sweetPotato, '0');
-    assert.equal(summary.meta.sweetPotatoKnown, true);
-});
-
-// 出售时间闸门：22:00 UTC = 次日 06:00 北京时间？这里直接用 UTC 构造北京时间：
-// UTC 14:00 = 北京 22:00（未到 23:00），UTC 15:05 = 北京 23:05（已过点）。
-const BEIJING_2200_SEC = Date.UTC(2026, 10, 25, 14, 0, 0) / 1000;
-const BEIJING_2305_SEC = Date.UTC(2026, 10, 25, 15, 5, 0) / 1000;
-
-test('未到开始售卖时间时不卖薯，但领种子/分享/提成照常', async () => {
-    const harness = createHarness({
-        nowSec: BEIJING_2200_SEC,
         snapshot: makeSnapshot({
-            sweetPotato: { balance: '6', balanceKnown: true },
-            commission: { pending: '86', claimable: true, flag: '1' },
+            sweetPotato: { balance: '500' },
+            commission: { pending: '86', claimable: true },
         }),
-        shops: [makeShop({ quota: '100' })],
-    });
-    await harness.automation.runYishuAutomation({ ...ALL_ON, yishu_sell_after_time: '23:00' });
-
-    assert.equal(harness.sells().length, 0);
-    assert.ok(harness.logs.some(entry => entry.message.includes('还没到开始售卖时间 23:00')));
-    assert.ok(harness.calls.some(entry => entry[0] === 'claimSeed'), '领种子不该被闸门挡住');
-    assert.ok(harness.calls.some(entry => entry[0] === 'shareShop'));
-    assert.ok(harness.calls.some(entry => entry[0] === 'claimCommission'));
-
-    const summary = harness.logs.find(entry => entry.message === '以薯换福自动本轮开始');
-    assert.equal(summary.meta.sellAfter, '23:00');
-    assert.equal(summary.meta.sellGateOpen, false);
-});
-
-test('过了开始售卖时间后每轮都按原逻辑卖', async () => {
-    const harness = createHarness({
-        nowSec: BEIJING_2305_SEC,
-        snapshot: makeSnapshot({ sweetPotato: { balance: '6', balanceKnown: true } }),
-        shops: [makeShop({ quota: '100' })],
-    });
-    await harness.automation.runYishuAutomation({ ...ALL_ON, yishu_sell_after_time: '23:00' });
-
-    assert.equal(harness.sells().length, 1);
-    assert.equal(harness.sells()[0][2], '6');
-    const summary = harness.logs.find(entry => entry.message === '以薯换福自动本轮开始');
-    assert.equal(summary.meta.sellGateOpen, true);
-});
-
-test('只开卖薯且未到点时连活动状态都不读', async () => {
-    const harness = createHarness({
-        nowSec: BEIJING_2200_SEC,
-        snapshot: makeSnapshot({ sweetPotato: { balance: '6', balanceKnown: true } }),
-        shops: [makeShop({ quota: '100' })],
-    });
-    await harness.automation.runYishuAutomation({ yishu_auto_sell: true, yishu_sell_after_time: '23:00' });
-
-    assert.equal(harness.calls.filter(entry => entry[0] === 'getActivity').length, 0);
-    assert.equal(harness.calls.filter(entry => entry[0] === 'scanFriends').length, 0);
-    assert.equal(harness.sells().length, 0);
-});
-
-test('没配开始售卖时间时保持随时可卖', async () => {
-    const harness = createHarness({
-        nowSec: BEIJING_2200_SEC,
-        snapshot: makeSnapshot({ sweetPotato: { balance: '6', balanceKnown: true } }),
-        shops: [makeShop({ quota: '100' })],
-    });
-    await harness.automation.runYishuAutomation({ yishu_auto_sell: true });
-
-    assert.equal(harness.sells().length, 1);
-    const summary = harness.logs.find(entry => entry.message === '以薯换福自动本轮开始');
-    assert.equal(summary.meta.sellAfter, '不限');
-});
-
-// 2026-11-28 起，比价池本身只包含「自家 + 当天分享过的账号」，
-// 自动任务不再需要按 share_key 二次过滤：缺标识的铺子连 price 都查不到，进不了 shops。
-// 真遇到标识正好被删（文件清掉 / 跨日）时，卖薯会抛 YSHF_SHARE_KEY_MISSING 被跳过。
-test('比价池里最高价直接成交，不再二次筛标识', async () => {
-    const harness = createHarness({
-        snapshot: makeSnapshot({ sweetPotatoBalance: '30' }),
-        shops: [
-            makeShop({ gid: '900', name: '甲', totalPrice: '400', quota: '1000', shareKeyKnown: true }),
-            makeShop({ gid: '901', name: '乙', totalPrice: '300', quota: '1000', shareKeyKnown: true }),
-        ],
-    });
-    await harness.automation.runYishuAutomation(ALL_ON);
-
-    const sells = harness.sells();
-    assert.equal(sells.length, 1);
-    assert.equal(sells[0][1], '900', '池里最高价直接卖，不做额外筛选');
-    assert.ok(harness.logs.some(entry => String(entry.message).includes('卖出 30 个蜜薯')));
-});
-
-// 2026-11-28 晚实测：1034184「分享链接已失效」不是对方链接坏了，是本账号这一下被限
-// （当天标识一整天都有效，换个号照样能卖）。服务层不删存档，只把「这家没卖进去」说出来。
-// 自动任务遇到它必须换下一家继续卖，这一轮剩下的蜜薯不能因此不卖。
-test('售卖撞到本账号风控（1034184）时换下一家，不判整轮失败', async () => {
-    const harness = createHarness({
-        snapshot: makeSnapshot({ sweetPotatoBalance: '30' }),
-        shops: [
-            makeShop({ gid: '900', name: '被限', totalPrice: '400', quota: '1000' }),
-            makeShop({ gid: '901', name: '正常', totalPrice: '300', quota: '1000' }),
-        ],
-        sell: (friendGid, count) => {
-            if (friendGid === '900') {
-                const error = new Error('售卖时服务端回了「分享链接已失效」——当天链接不会失效，这通常是本账号被限了');
-                error.code = 'YSHF_SHOP_LOOKUP_BLOCKED';
-                throw error;
-            }
-            return { count, price: '300', income: String(Number(count) * 300) };
+        shops: [makeShop({ gid: '4001', quota: '500' })],
+        sell: () => {
+            const error = new Error('背包只有 0 个蜜薯，不足 500 个');
+            error.code = 'INSUFFICIENT_YSHF_SWEET_POTATO';
+            throw error;
         },
     });
+
     await harness.automation.runYishuAutomation(ALL_ON);
 
-    assert.deepEqual(harness.sells().map(entry => entry[1]), ['900', '901']);
-    assert.ok(harness.logs.some(entry => String(entry.message).includes('换下一家')));
-    assert.ok(harness.logs.some(entry => String(entry.message).includes('卖出 30 个蜜薯')));
-    // 不能报「卖薯失败」：那是留给真正该停手的情况（回包不可信等）。
-    assert.equal(harness.logs.some(entry => String(entry.message).includes('卖薯失败')), false);
+    assert.equal(harness.sells().length, 1, '只尝试一家就停止，不换铺子重试');
+    assert.ok(harness.logs.some(entry => entry.message.includes('背包蜜薯数量已变化')));
+    assert.ok(!harness.logs.some(entry => entry.result === 'error' && entry.action === 'sell'), '不应记为错误');
+    assert.equal(harness.calls.filter(entry => entry[0] === 'claimCommission').length, 1, '提成照常领取');
 });

@@ -12,7 +12,7 @@ const { runWithRequestClass } = require('../../utils/request-context');
 const { createScheduler } = require('../scheduler');
 const { runExclusiveAutomationTask } = require('../automation-lock');
 const { recordOperation } = require('../stats');
-const { getAllLands, harvest, farming, unlockLand, upgradeLand, isFertilizerContainerEmpty, NORMAL_FERTILIZER_ID } = require('./api');
+const { getAllLands, harvest, farming, unlockLand, upgradeLand } = require('./api');
 const {
     analyzeLands,
     getCurrentPhase,
@@ -209,18 +209,6 @@ async function runMultiSeasonFertilizer(growingLandIds: any[], propagateErrors: 
     }
 }
 
-// 收获日志带作物名：QQ 机器人推送要靠它查物品图（事件名后面的小图标）
-function firstCropName(lands: any[], ids: number[]): string {
-    for (const land of lands) {
-        if (!ids.includes(toNum(land.id))) continue;
-        const plantId = toNum(land.plant?.id);
-        if (!plantId) continue;
-        const name = String(getPlantById(plantId)?.name || land.plant?.name || '').trim();
-        if (name) return name;
-    }
-    return '';
-}
-
 function autoHarvestLandIds(status: any): number[] {
     if (getAutomation().farm_harvest_tiangong !== false) return status.harvestable;
     const tiangongLandIds = new Set(status.harvestableInfo
@@ -265,7 +253,6 @@ async function harvestMatureOwnLandsOnce(actions: string[], propagateErrors: boo
             result: 'ok',
             count: harvestable.length,
             landIds: [...harvestable],
-            itemName: firstCropName(lands, harvestable),
         });
         const classified = await resolveRemovableHarvestedLands(harvestable, harvestReply);
         await runMultiSeasonFertilizer(classified.growing, propagateErrors);
@@ -308,14 +295,7 @@ async function runFarmOperation(
             harvestedLandIds.push(...completed);
             harvestReply.land.push(...updated);
             const count = completed.length;
-            log('收获', `收获完成 ${count} 块土地`, {
-                module: 'farm',
-                event: '收获作物',
-                result: 'ok',
-                count,
-                landIds: completed,
-                itemName: firstCropName(source, completed),
-            });
+            log('收获', `收获完成 ${count} 块土地`, { module: 'farm', event: '收获作物', result: 'ok', count, landIds: completed });
             actions.push(`收获${count}`);
             recordOperation('harvest', count);
             networkEvents.emit('farmHarvested', { count, landIds: completed, opType });
@@ -539,11 +519,7 @@ async function runFarmOperation(
         const canApplyNormal = fertilizerConfig === 'normal'
             || fertilizerConfig === 'both'
             || fertilizerConfig === 'smart';
-        // 容器为空的结论还在有效期内：纯普通化肥策略下，连"检测哪些地仍可施"都不用问，
-        // 一整轮（AllLands 两次 + 每块地一次 Fertilize）直接省掉。both/smart 还顺带做有机肥，保留检测。
-        const skipRoundForEmptyContainer: boolean = fertilizerConfig === 'normal'
-            && isFertilizerContainerEmpty(NORMAL_FERTILIZER_ID);
-        if (isAutomationOn('fertilizer_multi_season') && canApplyNormal && !skipRoundForEmptyContainer) {
+        if (isAutomationOn('fertilizer_multi_season') && canApplyNormal) {
             try {
                 const latest = fertilizerSnapshot ?? (await getAllLands())?.lands;
                 const latestLands = Array.isArray(latest) ? latest : [];
@@ -572,10 +548,8 @@ async function runFarmOperation(
                         count: targets.length,
                         landIds: targets,
                     });
-// 施肥前拿到的最新地块直接复用，省掉一次 AllLands；
-                    // 同时清空快照，让后续催熟重新拉取施肥后的状态，别用过期地块。
                     fertilizerSnapshot = undefined;
-                    const result = await runFertilizerByConfig(targets, { reason: 'multi_season', propagateErrors, lands: latestLands });
+                    const result = await runFertilizerByConfig(targets, { reason: 'multi_season', propagateErrors });
                     if (result.normal > 0) actions.push(`补肥${result.normal}`);
                 }
             } catch (e: any) {

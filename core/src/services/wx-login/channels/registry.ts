@@ -3,6 +3,8 @@ export {};
 import { appstoreChannel } from './appstore';
 import { gameassistChannel } from './gameassist';
 import { ldplayerChannel } from './ldplayer';
+import { qbbrowserChannel } from './qbbrowser';
+import { pcmgrChannel } from './pcmgr';
 import type { ChannelId, ScanChannel } from './types';
 
 /**
@@ -18,13 +20,15 @@ const CHANNELS: Record<ChannelId, ScanChannel> = {
     gameassist: gameassistChannel,
     ldplayer: ldplayerChannel,
     appstore: appstoreChannel,
+    qbbrowser: qbbrowserChannel,
+    pcmgr: pcmgrChannel,
 };
 
 /** 默认渠道：PC 应用宝（guid 注册修复后恢复），支持自动连回。 */
 const DEFAULT_CHANNEL: ChannelId = 'appstore';
 
 /** 下拉顺序：默认渠道在前。 */
-const CHANNEL_ORDER: ChannelId[] = ['appstore', 'gameassist', 'ldplayer'];
+const CHANNEL_ORDER: ChannelId[] = ['appstore', 'gameassist', 'qbbrowser', 'ldplayer', 'pcmgr'];
 
 /**
  * 临时停用的渠道。应用宝扫码链路（guid 注册 + UA/Referer/state 校验）已修复，
