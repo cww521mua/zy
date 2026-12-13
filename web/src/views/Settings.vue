@@ -2618,7 +2618,7 @@ onBeforeUnmount(() => {
               </a>
             </nav>
             <div ref="sectionHostRef" class="settings-stack">
-          <SettingsSection id="settings-env" data-nav="运行环境" title="运行环境" subtitle="服务器连接、时区与客户端设备参数" icon="i-carbon-settings-adjust" tone="blue">
+          <SettingsSection v-if="userStore.isAdmin" id="settings-env" data-nav="运行环境" title="运行环境" subtitle="服务器连接、时区与客户端设备参数" icon="i-carbon-settings-adjust" tone="blue">
           <div v-if="systemConfigLoading" class="py-8 text-center text-gray-500">
             <span class="i-svg-spinners-90-ring-with-bg inline-block text-2xl" />
           </div>
@@ -2748,7 +2748,7 @@ onBeforeUnmount(() => {
           </div>
           </SettingsSection>
 
-          <SettingsSection id="settings-login" data-nav="登录设置" title="登录设置" subtitle="控制添加账号时可用的扫码登录方式" icon="i-carbon-login" tone="violet">
+          <SettingsSection v-if="userStore.isAdmin" id="settings-login" data-nav="登录设置" title="登录设置" subtitle="控制添加账号时可用的扫码登录方式" icon="i-carbon-login" tone="violet">
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div class="border border-gray-200 rounded-lg bg-gray-50/70 p-3 dark:border-gray-700 dark:bg-gray-900/30">
               <BaseSwitch v-model="localLoginSettings.wechatQrLogin" label="微信扫码登录" />
@@ -2862,11 +2862,11 @@ onBeforeUnmount(() => {
 
           <!-- QQ 机器人组件自带标题与开关，且内部是多列卡片；
                这里只提供锚点，不再套一层 SettingsSection 的头部。 -->
-          <div v-if="qqBotStore.config.channelEnabled" id="settings-qqbot" data-nav="QQ 机器人">
+          <div v-if="userStore.isAdmin && qqBotStore.config.channelEnabled" id="settings-qqbot" data-nav="QQ 机器人">
             <QQBotPushSettings />
           </div>
 
-          <SettingsSection id="settings-admin" data-nav="管理员" title="修改管理员密码" subtitle="更新后台管理登录凭据" icon="i-carbon-password" tone="amber">
+          <SettingsSection v-if="userStore.isAdmin" id="settings-admin" data-nav="管理员" title="修改管理员密码" subtitle="更新后台管理登录凭据" icon="i-carbon-password" tone="amber">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <BaseInput
               v-model="passwordForm.old"
@@ -2900,15 +2900,15 @@ onBeforeUnmount(() => {
           </div>
           </SettingsSection>
 
-          <SettingsSection id="settings-giftcode" data-nav="口令码兑换" title="口令码兑换" subtitle="向指定在线账号或全部在线账号发送游戏口令码 / 礼包码兑换请求" icon="i-carbon-gift" tone="rose">
+          <SettingsSection v-if="userStore.isAdmin" id="settings-giftcode" data-nav="口令码兑换" title="口令码兑换" subtitle="向指定在线账号或全部在线账号发送游戏口令码 / 礼包码兑换请求" icon="i-carbon-gift" tone="rose">
             <GiftCodeRedeemCard embedded />
           </SettingsSection>
 
-          <SettingsSection id="settings-resources" data-nav="官方资源" title="官方资源同步" subtitle="从官方 CDN 拉取新版配置表、物品与作物图标及变异贴图，写入独立覆盖层并热重载生效" icon="i-carbon-cloud-download" tone="green">
+          <SettingsSection v-if="userStore.isAdmin" id="settings-resources" data-nav="官方资源" title="官方资源同步" subtitle="从官方 CDN 拉取新版配置表、物品与作物图标及变异贴图，写入独立覆盖层并热重载生效" icon="i-carbon-cloud-download" tone="green">
             <GameResourceSyncPanel />
           </SettingsSection>
 
-          <SettingsSection class="system-update-card min-w-0" id="settings-update" data-nav="版本更新" title="版本更新" subtitle="检查分支更新、拉取代码与回滚历史版本" icon="i-carbon-renew" tone="blue">
+          <SettingsSection v-if="userStore.isAdmin" class="system-update-card min-w-0" id="settings-update" data-nav="版本更新" title="版本更新" subtitle="检查分支更新、拉取代码与回滚历史版本" icon="i-carbon-renew" tone="blue">
           <div v-if="updateLoading && !updateStatus" class="py-6 text-center text-gray-500">
             <span class="i-svg-spinners-90-ring-with-bg inline-block text-2xl" />
           </div>
