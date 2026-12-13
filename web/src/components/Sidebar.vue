@@ -12,7 +12,7 @@ import RemarkModal from '@/components/RemarkModal.vue'
 import BrandMark from '@/components/ui/BrandMark.vue'
 import { useCopyFeedback } from '@/composables/useCopyFeedback'
 import { useUnsavedEditGuard } from '@/composables/useUnsavedEditGuard'
-import { getSpaceMenu } from '@/router/menu'
+import { getSpaceMenu, adminMenuRoutes } from '@/router/menu'
 import { getPlatformClass, getPlatformLabel, useAccountStore } from '@/stores/account'
 import { useAppStore } from '@/stores/app'
 import { useAppUpdateStore } from '@/stores/app-update'
@@ -355,12 +355,22 @@ function confirmRelogin() {
 }
 
 const navItems = computed(() => {
-  return getSpaceMenu(route.meta.gameSpace === 'ranch')
+  const items = getSpaceMenu(route.meta.gameSpace === 'ranch')
     .map(item => ({
       path: item.path ? `/${item.path}` : '/',
       label: item.label,
       icon: item.icon,
     }))
+  if (userStore.isAdmin) {
+    for (const item of adminMenuRoutes) {
+      items.push({
+        path: item.path ? `/${item.path}` : '/',
+        label: item.label,
+        icon: item.icon,
+      })
+    }
+  }
+  return items
 })
 
 function selectAccount(acc: any) {

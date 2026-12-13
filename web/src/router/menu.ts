@@ -104,6 +104,14 @@ export const adminMenuRoutes: MenuItem[] = [
     component: () => import('@/views/SecurityAudit.vue'),
     meta: { adminOnly: true } as any,
   },
+  {
+    path: 'admin/cardkeys',
+    name: 'admin-cardkeys',
+    label: '卡密管理',
+    icon: 'i-carbon-key',
+    component: () => import('@/views/AdminCardKeys.vue'),
+    meta: { adminOnly: true } as any,
+  },
 ]
 
 export const allMenuRoutes = [...menuRoutes, ...ranchMenuRoutes, ...adminMenuRoutes]
