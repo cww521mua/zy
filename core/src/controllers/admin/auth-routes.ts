@@ -152,8 +152,8 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
             ok: true,
             data: {
                 token,
-                role: 'admin',
-                user: { username: result.username },
+                role: 'user',
+                user: { username: result.user.username, id: result.user.id },
                 mustChangePassword: result.mustChangePassword === true,
             },
         });
