@@ -62,6 +62,8 @@ watch([deliveryAt, disabled], ([deadline, blocked], _, onCleanup) => {
   onCleanup(() => clearTimeout(timer))
 }, { immediate: true })
 
+// 禁用按钮只给一个灰壳，用户无法判断是缺罐头、没动物还是正在操作，所以把原因算出来放到 title 上。
+// 可用时返回 undefined，避免悬停出现无意义的提示。
 const busyHint = computed(() => disabled.value ? (loading.value ? '正在读取牧场' : '请先完成当前牧场操作') : undefined)
 const cleanHint = computed(() => busyHint.value || (hazards.value ? undefined : '栏舍暂无可清理的污物'))
 const produceHint = computed(() => busyHint.value || (canProduce.value ? undefined : '当前没有可生产的动物'))

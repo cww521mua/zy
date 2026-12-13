@@ -412,6 +412,140 @@ export interface QingMeiIngredientDto extends ActivityItemDto {
   mutantTypeNames: string[]
 }
 
+export interface YishuHuanfuCatalogEntryDto {
+  index: number
+  itemId: string | null
+  name: string
+  nameKnown: boolean
+  price: string
+  status: number
+  // 限购总数（界面「限购 x/y」的 y）。
+  limit: string
+  // 该档累计已兑换次数（cmd 97 field 6），剩余可兑 = limit − exchanged。
+  exchanged: string
+  // 剩余可兑换次数（后端算好下发），界面「限购 x/y」的 x 用它。
+  remaining: string
+  image: string
+  exchangeable: boolean
+}
+
+export interface YishuHuanfuFriendShopDto {
+  gid: string
+  name: string
+  avatar: string
+  level: string
+  own: boolean
+  // price 是基础价，bonus 是加成，游戏界面显示的“今日蜜薯收购价”是两者之和 totalPrice。
+  price: string
+  bonus: string
+  totalPrice: string
+  quota: string
+  quotaCap: string
+  quotaUsed: string
+  // cmd 92 的 can_sell：true 收薯 / false 明确不收 / null 回包没带该字段（按可卖处理）。
+  canSell: boolean | null
+  // 是否拿到了对方当天的分享标识。false 表示只能查价、卖不进去（服务端会拒）。
+  shareKeyKnown: boolean
+  // 这家铺子当天用的分享标识（UUID），界面要显示出来方便核对；自家铺子为空。
+  shareKey: string
+  // share = 该账号自己分享后自动落盘；manual = 用户手填的，可能是错的。
+  shareKeySource: 'share' | 'manual'
+  // 自家铺子不占好友额度，界面显示「不限」而不是「还可收 N 个」。
+  unlimited: boolean
+  // 候选来源：自己 / 有当天分享标识的账号（面板账号或导入过标识的好友）/ 好友（仅看价）。
+  via: 'own' | 'friend' | 'panel'
+  panelAccount: string
+}
+
+/**
+ * 一条收购记录（cmd 95）。好友把蜜薯卖进你的铺子后产生：
+ * total 是付给卖家的福气币总额，commission 是你拿到的提成。
+ */
+export interface YishuHuanfuRecordDto {
+  timestamp: string
+  gid: string
+  count: string
+  total: string
+  name: string
+  avatar: string
+  level: string
+  commission: string
+}
+
+export interface YishuHuanfuFriendScanDto {
+  shops: YishuHuanfuFriendShopDto[]
+  best: YishuHuanfuFriendShopDto | null
+  ownShop: YishuHuanfuFriendShopDto | null
+  scanned: number
+  failed: number
+  // 本轮被服务端 1034184 挡回来的铺子。**这不是对方的链接坏了**：当天标识一整天都有效，
+  // 同一条链接换个账号照样能查能卖，纯粹是当前账号被限了。存档没删，界面只做提示。
+  blockedShops: YishuHuanfuBlockedShopDto[]
+  blockedKeyCount: number
+  friendCount: number
+  panelFriendCount: number
+  candidateCount: number
+  pendingCount: number
+  friendListError: string
+  scannedAt: number
+  cached: boolean
+}
+
+/** 本账号被 1034184 挡回来的铺子（链接本身仍有效，换账号即可查/卖）。 */
+export interface YishuHuanfuBlockedShopDto {
+  gid: string
+  name: string
+}
+
+export interface YishuHuanfuActivityDto {
+  groupId: string
+  activityId: string
+  name: string
+  startTime: number | null
+  endTime: number | null
+  rules: ActivityRulesDto
+  active: boolean
+  serverTime: string
+  shop: {
+    gid: string
+    price: string
+    priceKnown: boolean
+    quoteTime: string
+    selfPrice: string
+    // 分享暴击加成，展示用：预计成交价 = price + bonus，实际以出售回包为准。
+    bonus: string
+    estimatedPrice: string | null
+    // 剩余接收额度只能靠 cmd 92 现查，快照里为 null。
+    quota: string | null
+    quotaCap: string
+    quotaUsed: string | null
+  }
+  seed: ActivityItemDto
+  seedBalance: string | null
+  seedBalanceKnown: boolean
+  sweetPotato: ActivityItemDto
+  sweetPotatoBalance: string | null
+  sweetPotatoBalanceKnown: boolean
+  luckCoin: ActivityItemDto
+  luckCoinBalance: string | null
+  luckCoinBalanceKnown: boolean
+  catalog: YishuHuanfuCatalogEntryDto[]
+  catalogLoaded: boolean
+  // 收购提成：好友把蜜薯卖进你的铺子后按比例产生。pending 为待领取数量。
+  commission: { pending: string, claimable: boolean, flag: string }
+  // 背包读取失败的原因；非空而余额又未知时，前端要把原因显示出来而不是只写 “--”。
+  balanceError: string
+  // true 表示这次没读到背包，当前数字是上一次成功值（可继续展示，不报错）。
+  balanceStale: boolean
+  daily: { dateKey: string, seedClaimed: boolean, shared: boolean, sharedToday: boolean, shareKeySaved: boolean }
+  actions: {
+    claimSeed: ActivityActionDto
+    sell: ActivityActionDto
+    share: ActivityActionDto
+    exchange: ActivityActionDto & { reason: string }
+  }
+}
+
 export interface QingMeiActivityDto {
   activityId: string
   dailyActivityId: string
@@ -503,10 +637,11 @@ export interface ActivityCenterSnapshotDto {
   qingMei: QingMeiActivityDto | null
   charity: CharityRedFlowerActivityDto | null
   weather: WeatherActivityDto | null
+  yishuHuanfu: YishuHuanfuActivityDto | null
   actions: ActivityActionsDto
 }
 
-export type ActivityMutationKey = 'claimPass' | 'lightConstellation' | 'claimSolar' | 'exchange' | 'claimQixiBridge' | 'giftQixiSachet' | 'claimQingMeiSeed' | 'startQingMeiBrew' | 'continueQingMeiBrew' | 'settleQingMeiBrew' | 'claimCharitySeeds' | 'donateCharityLove' | 'claimCharityDailyGift' | 'claimCharityProgress' | 'lightWeatherResearch' | 'buyWeatherBottle' | 'scanWeatherFriends' | 'collectWeatherBottle' | 'summonWeatherRain'
+export type ActivityMutationKey = 'claimPass' | 'lightConstellation' | 'claimSolar' | 'exchange' | 'claimQixiBridge' | 'giftQixiSachet' | 'claimQingMeiSeed' | 'startQingMeiBrew' | 'continueQingMeiBrew' | 'settleQingMeiBrew' | 'claimCharitySeeds' | 'donateCharityLove' | 'claimCharityDailyGift' | 'claimCharityProgress' | 'lightWeatherResearch' | 'buyWeatherBottle' | 'scanWeatherFriends' | 'collectWeatherBottle' | 'summonWeatherRain' | 'claimYishuHuanfuSeed' | 'sellYishuHuanfuSweetPotato' | 'shareYishuHuanfuShop' | 'exchangeYishuHuanfuGoods' | 'refreshYishuHuanfuQuote' | 'claimYishuHuanfuCommission' | 'importYishuHuanfuShareKey' | 'forgetYishuHuanfuShareKey'
 
 function isRecord(value: unknown): value is ActivityRecord {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -541,6 +676,18 @@ function finiteNumber(value: unknown): number | null {
     return null
   const number = Number(value)
   return Number.isFinite(number) ? number : null
+}
+
+// 限购剩余 = 总数 − 已兑换。用 BigInt 兜大数值，解析不了就退化成 0（宁可显示兑完，
+// 也不显示一个比总数还大的剩余量）。
+function subtractText(total: string, used: string): string {
+  try {
+    const diff = BigInt(total || '0') - BigInt(used || '0')
+    return diff > 0n ? diff.toString() : '0'
+  }
+  catch {
+    return '0'
+  }
 }
 
 function toMilliseconds(value: unknown): number | null {
@@ -895,7 +1042,7 @@ function normalizeSolarTerms(value: unknown): SolarTermsDto | null {
 export function normalizeActivityDirectory(value: unknown): ActivityDirectoryItemDto[] {
   return records(value).map((entry) => {
     const detailTarget = text(entry.detailTarget, entry.detail_target)
-    const normalizedDetailTarget = ['travel', 'constellation', 'shop', 'solar', 'qixi', 'qingmei', 'charity', 'weather', 'pet', 'wish', 'happy', 'milk', 'muge'].includes(detailTarget)
+    const normalizedDetailTarget = ['travel', 'constellation', 'shop', 'solar', 'qixi', 'qingmei', 'charity', 'weather', 'pet', 'wish', 'happy', 'milk', 'muge', 'yishuhuanfu'].includes(detailTarget)
       ? detailTarget as ActivityTabKey
       : null
     const gameplayKey = text(entry.gameplayKey, entry.gameplay_key)
@@ -933,9 +1080,11 @@ export function normalizeActivityDirectory(value: unknown): ActivityDirectoryIte
                       ? 'qingmei' as const
                       : gameplayKey === 'qixi' || normalizedDetailTarget === 'qixi'
                         ? 'qixi' as const
-                        : gameplayKey === 'stellar' || normalizedDetailTarget
-                          ? 'stellar' as const
-                          : null,
+                        : gameplayKey === 'yishuhuanfu' || normalizedDetailTarget === 'yishuhuanfu'
+                          ? 'yishuhuanfu' as const
+                          : gameplayKey === 'stellar' || normalizedDetailTarget
+                            ? 'stellar' as const
+                            : null,
       gameplayTargets: gameplayTargets.length > 0 ? gameplayTargets : normalizedDetailTarget ? [normalizedDetailTarget] : [],
       detailTarget: normalizedDetailTarget,
     }
@@ -1031,8 +1180,198 @@ function normalizeQixi(value: unknown): QixiActivityDto | null {
   }
 }
 
-function normalizeQingMei(value: unknown): QingMeiActivityDto | null {
+/**
+ * 背包余额的本地兜底。
+ *
+ * 余额来自游戏网关的 Bag 请求，偶发 `itempb.ItemService.Bag timeout`；后端一次读不到
+ * 就会把 balance 置空，界面上原本正常的数字瞬间变成 "--"，看起来像功能坏了。
+ * 但这个活动里的三份余额只会因为本页四个写操作（领种子/卖薯/兑换/分享）变化，而每次
+ * 写操作成功后后端都会回最新值，所以把最近一次成功值记在 localStorage 里复用，
+ * 比直接抹成 "--" 更诚实：数字是上一次的真实值，只是可能晚几秒刷新，同时标 stale。
+ */
+const YSHF_BALANCE_CACHE_KEY = 'yshf:balance-cache:v1'
+
+interface YshfBalanceCacheEntry {
+  seed: string | null
+  sweetPotato: string | null
+  luckCoin: string | null
+}
+
+function yshfBalanceCache(): Record<string, YshfBalanceCacheEntry> {
+  try {
+    const store = (globalThis as any).localStorage
+    const raw = store ? store.getItem(YSHF_BALANCE_CACHE_KEY) : null
+    const parsed = raw ? JSON.parse(raw) : null
+    return isRecord(parsed) ? parsed as Record<string, YshfBalanceCacheEntry> : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeYshfBalanceCache(key: string, entry: YshfBalanceCacheEntry) {
+  if (!key)
+    return
+  try {
+    const store = (globalThis as any).localStorage
+    if (!store)
+      return
+    const cache = yshfBalanceCache()
+    cache[key] = entry
+    store.setItem(YSHF_BALANCE_CACHE_KEY, JSON.stringify(cache))
+  } catch {
+    // localStorage 不可用（隐私模式 / 配额满）时忽略，不影响主流程。
+  }
+}
+
+function applyYishuHuanfuBalanceFallback(dto: YishuHuanfuActivityDto): YishuHuanfuActivityDto {
+  const key = dto.shop.gid || dto.activityId
+  const cached = key ? yshfBalanceCache()[key] : undefined
+  const result: YishuHuanfuActivityDto = { ...dto }
+  let usedCache = false
+
+  if (!result.seedBalanceKnown && cached?.seed !== null && cached?.seed !== undefined) {
+    result.seedBalance = cached.seed
+    result.seedBalanceKnown = true
+    usedCache = true
+  }
+  if (!result.sweetPotatoBalanceKnown && cached?.sweetPotato !== null && cached?.sweetPotato !== undefined) {
+    result.sweetPotatoBalance = cached.sweetPotato
+    result.sweetPotatoBalanceKnown = true
+    usedCache = true
+  }
+  if (!result.luckCoinBalanceKnown && cached?.luckCoin !== null && cached?.luckCoin !== undefined) {
+    result.luckCoinBalance = cached.luckCoin
+    result.luckCoinBalanceKnown = true
+    usedCache = true
+  }
+
+  if (usedCache) {
+    // 沿用旧值时不显示红色报错，只留一句弱提示。
+    result.balanceStale = true
+    result.balanceError = ''
+  }
+
+  // 只要这次至少拿到一项真实值就把缓存刷新（未拿到的项保留旧值，避免被 null 覆盖）。
+  if (dto.seedBalanceKnown || dto.sweetPotatoBalanceKnown || dto.luckCoinBalanceKnown) {
+    writeYshfBalanceCache(key, {
+      seed: dto.seedBalanceKnown ? dto.seedBalance : (cached?.seed ?? null),
+      sweetPotato: dto.sweetPotatoBalanceKnown ? dto.sweetPotatoBalance : (cached?.sweetPotato ?? null),
+      luckCoin: dto.luckCoinBalanceKnown ? dto.luckCoinBalance : (cached?.luckCoin ?? null),
+    })
+  }
+
+  return result
+}
+
+function normalizeYishuHuanfu(value: unknown): YishuHuanfuActivityDto | null {
   if (!isRecord(value))
+    return null
+  const raw = value
+  const actions = record(raw.actions)
+  const shop = record(raw.shop)
+  const daily = record(raw.daily)
+  const seed = record(raw.seed)
+  const sweetPotato = record(raw.sweetPotato)
+  const luckCoin = record(raw.luckCoin)
+  const action = (key: string) => normalizeAction(actions, {}, [key])
+  const normalized: YishuHuanfuActivityDto = {
+    groupId: text(raw.groupId, raw.group_id),
+    activityId: text(raw.activityId, raw.activity_id),
+    name: text(raw.name, '以薯换福'),
+    startTime: toMilliseconds(first(raw.startTime, raw.start_time)),
+    endTime: toMilliseconds(first(raw.endTime, raw.end_time)),
+    rules: normalizeRules(raw.rules),
+    active: bool(raw.active),
+    serverTime: text(raw.serverTime, raw.server_time),
+    shop: {
+      gid: text(shop.gid),
+      price: text(shop.price),
+      priceKnown: bool(shop.priceKnown, shop.price_known),
+      quoteTime: text(shop.quoteTime, shop.quote_time),
+      selfPrice: text(shop.selfPrice, shop.self_price),
+      bonus: text(shop.bonus),
+      estimatedPrice: shop.estimatedPrice === null || shop.estimatedPrice === undefined
+        ? null
+        : text(shop.estimatedPrice),
+      quota: shop.quota === null || shop.quota === undefined ? null : text(shop.quota),
+      quotaCap: text(shop.quotaCap, shop.quota_cap),
+      quotaUsed: shop.quotaUsed === null || shop.quotaUsed === undefined ? null : text(shop.quotaUsed),
+    },
+    seed: normalizeItem(seed),
+    seedBalance: seed.balance === null || seed.balance === undefined ? null : text(seed.balance),
+    seedBalanceKnown: bool(seed.balanceKnown, seed.balance_known),
+    sweetPotato: normalizeItem(sweetPotato),
+    sweetPotatoBalance: sweetPotato.balance === null || sweetPotato.balance === undefined ? null : text(sweetPotato.balance),
+    sweetPotatoBalanceKnown: bool(sweetPotato.balanceKnown, sweetPotato.balance_known),
+    luckCoin: normalizeItem(luckCoin),
+    luckCoinBalance: luckCoin.balance === null || luckCoin.balance === undefined ? null : text(luckCoin.balance),
+    luckCoinBalanceKnown: bool(luckCoin.balanceKnown, luckCoin.balance_known),
+    catalog: records(raw.catalog).map(entry => ({
+      index: finiteNumber(first(entry.index)) || 0,
+      itemId: entry.itemId === null || entry.itemId === undefined ? null : text(entry.itemId),
+      name: text(entry.name),
+      nameKnown: bool(entry.nameKnown, entry.name_known),
+      price: text(entry.price),
+      status: finiteNumber(first(entry.status)) || 0,
+      limit: text(entry.limit),
+      exchanged: text(entry.exchanged, '0'),
+      // 后端没给 remaining 时按 limit − exchanged 兜底，保证界面不会永远显示满额。
+      remaining: text(entry.remaining, subtractText(text(entry.limit), text(entry.exchanged, '0'))),
+      image: text(entry.image),
+      // 可兑性由 cmd 97 的 exchangeable 决定；缺这个字段（例如后端只透传了目录骨架）
+      // 时按“可兑”处理，价格够不够再由渲染层按余额判一次。
+      // 早期这里写死 false，导致 loadCatalog 拿到的目录被 applySnapshot 再归一化后
+      // 整排变成「暂不可兑」，福气币再多也点不动。
+      exchangeable: entry.exchangeable === null || entry.exchangeable === undefined
+        ? true
+        : bool(entry.exchangeable),
+    })),
+    catalogLoaded: bool(raw.catalogLoaded, raw.catalog_loaded),
+    commission: {
+      pending: text(record(raw.commission).pending),
+      claimable: bool(record(raw.commission).claimable),
+      flag: text(record(raw.commission).flag),
+    },
+    balanceError: text(raw.balanceError, raw.balance_error),
+    balanceStale: bool(raw.balanceStale, raw.balance_stale),
+    daily: {
+      dateKey: text(daily.dateKey, daily.date_key),
+      seedClaimed: bool(daily.seedClaimed, daily.seed_claimed),
+      shared: bool(daily.shared),
+      sharedToday: bool(daily.sharedToday, daily.shared_today, daily.quoteGeneratedToday, daily.quote_generated_today),
+      // 今天的分享标识有没有落盘。false 且 shared=true 时还可以再分享一次「补标识」
+      // （当天标识固定不变，这次没有暴击和种子奖励）。老后端没这字段时按 true 处理，
+      // 免得升级期间把分享按钮一直亮着。
+      shareKeySaved: daily.shareKeySaved === undefined && daily.share_key_saved === undefined
+        ? true
+        : bool(daily.shareKeySaved, daily.share_key_saved),
+    },
+    actions: {
+      claimSeed: action('claimSeed'),
+      sell: action('sell'),
+      share: action('share'),
+      exchange: { ...action('exchange'), reason: text(record(actions.exchange).reason) },
+    },
+  }
+  return applyYishuHuanfuBalanceFallback(normalized)
+}
+
+/**
+ * 活动详情快照不带兑换目录（cmd 97 是独立命令），每次轮询刷新都会把已加载的目录清空，
+ * 表现就是档位闪一下没了、按钮回到「未加载」。这里保留上一次的目录，
+ * 页面主动刷新时会再用 cmd 97 拉一遍最新价与剩余次数。
+ */
+function keepCatalogOnRefresh(previous: Record<string, unknown>, incoming: unknown): unknown {
+  const next = record(incoming)
+  if (records(next.catalog).length > 0)
+    return incoming
+  const previousCatalog = records(previous.catalog)
+  if (previousCatalog.length === 0)
+    return incoming
+  return { ...next, catalog: previousCatalog, catalogLoaded: true }
+}
+
+function normalizeQingMei(value: unknown): QingMeiActivityDto | null {  if (!isRecord(value))
     return null
   const raw = value
   const actions = record(raw.actions)
@@ -1535,6 +1874,11 @@ function normalizeAction(actions: ActivityRecord, capabilities: ActivityRecord, 
   }
 }
 
+// 这些是「当前打开活动的详情」，由 loadDetails() 单独拉（/api/activity-center/<activity>），
+// 活动目录 /activities 里不带它们。写操作没回快照时 mutate 会重拉目录，
+// 如果不把这几项保住，页面会突然变成空壳。
+const DETAIL_SNAPSHOT_KEYS = ['yishuHuanfu', 'qixi', 'qingMei', 'charity', 'weather', 'constellation', 'solarTerms'] as const
+
 export function normalizeActivitySnapshot(value: unknown): ActivityCenterSnapshotDto {
   const envelope = record(value)
   const root = record(first(envelope.snapshot, envelope.data, value))
@@ -1551,6 +1895,7 @@ export function normalizeActivitySnapshot(value: unknown): ActivityCenterSnapsho
     constellation: normalizeConstellation(first(root.constellation, root.constellationActivity, seasonRecord.constellation, seasonRecord.constellationActivity, seasonRecord.starContract, seasonRecord.contract)),
     qixi: normalizeQixi(first(root.qixi, root.qiXi, root.qi_xi)),
     qingMei: normalizeQingMei(first(root.qingMei, root.qingmei, root.qing_mei)),
+    yishuHuanfu: normalizeYishuHuanfu(first(root.yishuHuanfu, root.yishuhuanfu, root.yishu_huanfu)),
     charity: normalizeCharityRedFlower(first(root.charity, root.charityRedFlower, root.charity_red_flower)),
     weather: normalizeWeather(first(root.weather, root.weatherActivity, root.weather_activity)),
     actions: {
@@ -1572,6 +1917,36 @@ const activityErrorMessages: Record<string, string> = {
   1034038: '当前没有可点亮或可领取的星宿奖励，可能已经领取过，请稍后或明天再来看看',
   1034001: '当前活动暂不可操作，请稍后再试',
   1034002: '活动尚未开放或已经结束',
+  1034177: '今日红薯种子已经领取，明天再来领取',
+  YSHF_UNAVAILABLE: '以薯换福活动暂未开放或已经结束',
+  YSHF_INACTIVE: '以薯换福活动未在活动期内',
+  YSHF_SEED_ALREADY_CLAIMED: '今日红薯种子已经领取，明天再来领取',
+  YSHF_SHARE_ALREADY_DONE: '今日铺子已经分享过了，明天再来',
+  YSHF_QUOTE_NOT_READY: '今日收购价尚未生成，请先领取红薯种子',
+  YSHF_OWN_GID_UNKNOWN: '暂时无法确定本人 GID，请稍后重试',
+  YSHF_BALANCE_UNKNOWN: '读取不到蜜薯数量，请稍后重试',
+  INSUFFICIENT_YSHF_SWEET_POTATO: '蜜薯数量不足，无法完成本次出售',
+  INSUFFICIENT_YSHF_LUCK_COIN: '福气币不足，无法完成本次兑换',
+  YSHF_EXCEED_LIMIT: '兑换数量超过本档剩余可兑换次数',
+  INVALID_YSHF_EXCHANGE_COUNT: '兑换数量必须是正整数',
+  INVALID_YSHF_CATALOG_INDEX: '商品序号无效，请刷新兑换商店后重试',
+  YSHF_CATALOG_ENTRY_NOT_FOUND: '商品序号无效，请刷新兑换商店后重试',
+  YSHF_RESPONSE_INVALID: '以薯换福活动数据已经变化，请刷新页面后重试',
+  YSHF_NO_COMMISSION: '当前没有可领取的收购提成',
+  YSHF_GID_UNKNOWN: '未获取到本人 gid，请稍后重试',
+  YSHF_RESULT_UNKNOWN: '服务端回包与请求不一致，请刷新活动后再核对',
+  YSHF_SHOP_UNKNOWN: '无法确认该铺子的主人，本次未出售',
+  YSHF_SHOP_QUOTA_INSUFFICIENT: '目标铺子的剩余接收额度不足，本次未出售',
+  INVALID_YSHF_SELL_COUNT: '出售数量必须是正整数',
+  INVALID_YSHF_FRIEND_GID: '目标铺子 GID 无效',
+  INVALID_YSHF_SHOP_GID: '目标铺子 GID 无效',
+  // 1034184 的真实含义是「本账号被限」，不是对方链接失效：当天标识一整天都有效，
+  // 同一条链接换个账号照样能查能卖。所以文案只讲换账号/等一会儿，绝不提删标识。
+  YSHF_SHOP_LOOKUP_BLOCKED: '服务端回了「分享链接已失效」，但当天链接不会失效——是本账号查价被限了。换个账号再试，或过十几分钟重试；标识都保留着',
+  YSHF_SHARE_KEY_MISSING: '这家今天还没有可用的分享标识，查不到行情也卖不进去；等它分享一次，或把手填的标识补上',
+  YSHF_SHARE_KEY_LOCKED: '这家今天自己分享过，标识以它下发的为准，手填值不能覆盖',
+  YSHF_SHARE_KEY_STORE_MISSING: '分享标识存档暂不可用，请稍后重试',
+  YSHF_SHARE_KEY_SAVE_FAILED: '分享标识没能写入存档，请重试',
   NO_PASS_REWARD: '当前没有可领取的游记奖励，请完成新的游记等级后再试',
   SOLAR_TERM_UNAVAILABLE: '当前节令奖励暂不可领取，请在开放后再试',
   CONSTELLATION_UNAVAILABLE: '观星礼录活动暂未开放或已经结束',
@@ -1656,11 +2031,16 @@ const activityErrorMessages: Record<string, string> = {
 }
 
 function errorMessage(error: unknown, fallback = '活动数据加载失败') {
-  const candidate = error as { response?: { data?: { error?: unknown, message?: unknown, errorCode?: unknown } }, message?: unknown, code?: unknown }
+  const candidate = error as { response?: { data?: { error?: unknown, message?: unknown, errorCode?: unknown, errorDetail?: unknown } }, message?: unknown, code?: unknown, detail?: unknown }
   const rawMessage = String(candidate.response?.data?.error || candidate.response?.data?.message || candidate.message || '')
   const errorCode = String(candidate.response?.data?.errorCode || candidate.code || rawMessage.match(/\bcode=(\d+)\b/)?.[1] || '')
   if (activityErrorMessages[errorCode])
     return activityErrorMessages[errorCode]
+  // 后端兜底时会带 errorDetail（服务端原始原因）。把 gamepb 前缀和 code= 去掉再展示，
+  // 免得用户只看到“活动操作失败，请刷新页面后重试”这种没有任何信息量的文案。
+  const detail = String(candidate.response?.data?.errorDetail || candidate.detail || '').replace(/^[\w.]*code=\d+\s*/, '').trim()
+  if (detail && !/^活动操作失败/.test(detail))
+    return detail
   if (rawMessage.includes('当前无可领取的奖励节点'))
     return activityErrorMessages['1034038']!
   if (rawMessage.includes('当前没有可领取的游记奖励'))
@@ -1675,8 +2055,9 @@ function errorMessage(error: unknown, fallback = '活动数据加载失败') {
 function responsePayload(value: unknown): unknown {
   const response = record(value)
   if (response.ok === false) {
-    const responseError = new Error(text(response.error, response.message, '活动接口返回失败')) as Error & { code?: string }
+    const responseError = new Error(text(response.error, response.message, '活动接口返回失败')) as Error & { code?: string, detail?: string }
     responseError.code = text(response.errorCode, response.error_code, response.code)
+    responseError.detail = text(response.errorDetail, response.error_detail)
     throw responseError
   }
   return response.data !== undefined ? response.data : value
@@ -1712,11 +2093,38 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     scanWeatherFriends: false,
     collectWeatherBottle: false,
     summonWeatherRain: false,
+    claimYishuHuanfuSeed: false,
+    exchangeYishuHuanfuGoods: false,
+  importYishuHuanfuShareKey: false,
+  forgetYishuHuanfuShareKey: false,
+    sellYishuHuanfuSweetPotato: false,
+    shareYishuHuanfuShop: false,
+    refreshYishuHuanfuQuote: false,
+    claimYishuHuanfuCommission: false,
   })
 
   const weatherFriends = ref<WeatherFriendDto[]>([])
   const weatherFriendsLoading = ref(false)
   const weatherFriendInspectingGid = ref('')
+
+  // 好友铺子比价是独立命令（cmd 92 批量扫描），不进快照，避免每次刷新都扫一遍好友。
+  const yishuHuanfuFriendShops = ref<YishuHuanfuFriendShopDto[]>([])
+  const yishuHuanfuFriendShopsLoading = ref(false)
+  const yishuHuanfuFriendScanAt = ref(0)
+  const yishuHuanfuFriendScanNote = ref('')
+  // 这一轮被本账号风控挡回来的铺子。文案必须写成「本账号被限，换账号再试」，
+  // 不能写成「对方链接失效」——那会骗用户去删一条其实完全有效的标识。
+  const yishuHuanfuBlockedShops = ref<YishuHuanfuBlockedShopDto[]>([])
+  // 收购记录（cmd 95）是独立查询，不放在快照里，避免每次轮询都多打一次网关。
+  // recordsAccountId 记录这份列表属于哪个账号：切号时必须整份丢掉，否则会把上一个账号的
+  // 记录当成当前账号的显示（页面守卫还会因为「已有数据」直接跳过请求）。
+  const yishuHuanfuRecords = ref<YishuHuanfuRecordDto[]>([])
+  const yishuHuanfuRecordsLoading = ref(false)
+  const yishuHuanfuRecordsNote = ref('')
+  const yishuHuanfuRecordsAccountId = ref('')
+  const yishuHuanfuRecordsLoaded = ref(false)
+  // 比价结果同理：好友列表是按账号取的，切号后旧列表必须清掉。
+  const yishuHuanfuFriendShopsAccountId = ref('')
 
   const season = computed(() => snapshot.value.season)
   const activities = computed(() => snapshot.value.activities)
@@ -1726,6 +2134,7 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
   const constellation = computed(() => snapshot.value.constellation)
   const qixi = computed(() => snapshot.value.qixi)
   const qingMei = computed(() => snapshot.value.qingMei)
+  const yishuHuanfu = computed(() => snapshot.value.yishuHuanfu)
   const charity = computed(() => snapshot.value.charity)
   const weather = computed<WeatherActivityDto | null>(() => {
     const value = snapshot.value.weather
@@ -1748,6 +2157,9 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
 
   function reset() {
     requestVersion.value += 1
+    clearYishuHuanfuFriendShops()
+    // 收购记录也属于具体账号，整份重置时一起清掉，避免切号后残留。
+    clearYishuHuanfuRecords()
     snapshot.value = normalizeActivitySnapshot({})
     loading.value = false
     error.value = ''
@@ -1756,7 +2168,7 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     loadedAccountId.value = ''
     serverClockOffset.value = 0
     clearWeatherFriends()
-    pendingActions.value = { claimPass: false, lightConstellation: false, claimSolar: false, exchange: false, claimQixiBridge: false, giftQixiSachet: false, claimQingMeiSeed: false, startQingMeiBrew: false, continueQingMeiBrew: false, settleQingMeiBrew: false, claimCharitySeeds: false, donateCharityLove: false, claimCharityDailyGift: false, claimCharityProgress: false, lightWeatherResearch: false, buyWeatherBottle: false, scanWeatherFriends: false, collectWeatherBottle: false, summonWeatherRain: false }
+    pendingActions.value = { claimPass: false, lightConstellation: false, claimSolar: false, exchange: false, claimQixiBridge: false, giftQixiSachet: false, claimQingMeiSeed: false, startQingMeiBrew: false, continueQingMeiBrew: false, settleQingMeiBrew: false, claimCharitySeeds: false, donateCharityLove: false, claimCharityDailyGift: false, claimCharityProgress: false, lightWeatherResearch: false, buyWeatherBottle: false, scanWeatherFriends: false, collectWeatherBottle: false, summonWeatherRain: false, claimYishuHuanfuSeed: false, sellYishuHuanfuSweetPotato: false, shareYishuHuanfuShop: false, exchangeYishuHuanfuGoods: false, refreshYishuHuanfuQuote: false, claimYishuHuanfuCommission: false, importYishuHuanfuShareKey: false, forgetYishuHuanfuShareKey: false }
   }
 
   function clearActionMessages() {
@@ -1796,7 +2208,7 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     error.value = ''
     try {
       let detail: unknown
-      let detailKey: 'season' | 'qixi' | 'qingMei' | 'charity' | 'weather' | null = null
+      let detailKey: 'season' | 'qixi' | 'qingMei' | 'charity' | 'weather' | 'yishuHuanfu' | null = null
       if (gameplayKey === 'qixi') {
         const response = await api.get('/api/activity-center/qixi', { headers: { 'x-account-id': requestedAccountId }, skipErrorToast: true } as any)
         detail = responsePayload(response.data)
@@ -1806,6 +2218,11 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
         const response = await api.get('/api/activity-center/qingmei', { headers: { 'x-account-id': requestedAccountId }, skipErrorToast: true } as any)
         detail = responsePayload(response.data)
         detailKey = 'qingMei'
+      }
+      else if (gameplayKey === 'yishuhuanfu') {
+        const response = await api.get('/api/activity-center/yishuhuanfu', { headers: { 'x-account-id': requestedAccountId }, skipErrorToast: true } as any)
+        detail = responsePayload(response.data)
+        detailKey = 'yishuHuanfu'
       }
       else if (gameplayKey === 'charity') {
         const response = await api.get('/api/activity-center/charity-red-flower', { headers: { 'x-account-id': requestedAccountId }, skipErrorToast: true } as any)
@@ -1825,6 +2242,8 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
         return false
       if (detailKey) {
         const current = record(snapshot.value)
+        if (detailKey === 'yishuHuanfu')
+          detail = keepCatalogOnRefresh(record(current.yishuHuanfu), detail)
         applySnapshot({ ...current, [detailKey]: detail }, clientStartedAt)
       }
       else {
@@ -1859,6 +2278,8 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
       loadedAccountId.value = ''
       serverClockOffset.value = 0
       clearWeatherFriends()
+      // 好友比价池是后端汇总的面板全账号好友、报价与当前账号无关；收购记录则由
+      // loadYishuHuanfuRecords() 内部的 accountId 守卫在换号时清理并重拉，这里无需清空。
     }
 
     try {
@@ -1950,11 +2371,42 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
           })
         }
         else {
-          applySnapshot(mutationSnapshot)
+          // 写操作回包里的活动快照同样不带 cmd 97 目录，保留上一次已加载的档位。
+          const previousDetail = record(record(snapshot.value).yishuHuanfu)
+          const nextRecord = record(mutationSnapshot)
+          if (Object.prototype.hasOwnProperty.call(nextRecord, 'yishuHuanfu')) {
+            applySnapshot({
+              ...nextRecord,
+              yishuHuanfu: keepCatalogOnRefresh(previousDetail, nextRecord.yishuHuanfu),
+            })
+          }
+          else {
+            applySnapshot(mutationSnapshot)
+          }
         }
       }
       else {
+        // 这类写操作的接口不回快照，只能重拉活动目录（/activities）。
+        // 但目录里**没有**当前打开活动的详情（qixi / yishuHuanfu / charity …），
+        // 而 applySnapshot 是整份替换 —— 直接 load 会把详情清成 null，
+        // 页面就变成「目标单价 0、可用蜜薯 --、兑换商店未加载」的空壳。
+        // 所以先把已有的详情留一份，load 完再把丢掉的补回去。
+        const before = snapshot.value
+        const kept: Record<string, unknown> = {}
+        for (const key of DETAIL_SNAPSHOT_KEYS) {
+          const previous = (before as unknown as Record<string, unknown>)[key]
+          if (previous)
+            kept[key] = previous
+        }
         await load(requestedAccountId, true)
+        const after = snapshot.value as unknown as Record<string, unknown>
+        const missing = Object.keys(kept).filter(key => !after[key])
+        if (missing.length > 0) {
+          const restored: Record<string, unknown> = { ...after }
+          for (const key of missing)
+            restored[key] = kept[key]
+          snapshot.value = restored as unknown as ActivityCenterSnapshotDto
+        }
       }
       if (key === 'claimCharityProgress') {
         const claimedTarget = text(resultRecord.target)
@@ -2007,8 +2459,361 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     return mutate('claimQixiBridge', '/qixi/bridge/claim', accountId)
   }
 
+  function claimYishuHuanfuSeeds(accountId: string) {
+    return mutate('claimYishuHuanfuSeed', '/yishuhuanfu/seed/claim', accountId)
+  }
+
+  // 不传 friendGid 时卖给自己铺子，传了则占用对方每日接收额度；count 缺省卖出背包全部。
+  function sellYishuHuanfuSweetPotato(accountId: string, friendGid = '', count: number | null = null) {
+    const payload: Record<string, unknown> = {}
+    if (friendGid)
+      payload.friendGid = friendGid
+    if (count !== null && Number.isFinite(count) && count > 0)
+      payload.count = Math.floor(count)
+    return mutate('sellYishuHuanfuSweetPotato', '/yishuhuanfu/sell', accountId, payload)
+  }
+
+  function shareYishuHuanfuShop(accountId: string) {
+    return mutate('shareYishuHuanfuShop', '/yishuhuanfu/share', accountId)
+  }
+
+  // 领取收购提成（cmd 99）。提成只来自“好友把蜜薯卖进你的铺子”，自己卖自己不产生。
+  function claimYishuHuanfuCommission(accountId: string) {
+    return mutate('claimYishuHuanfuCommission', '/yishuhuanfu/commission/claim', accountId)
+  }
+
+  // 收购记录列表（cmd 95）。独立查询、不进快照，避免每次轮询多打一次网关。
+  // 列表按账号隔离：换账号先同步清空再请求，旧账号的迟到回包直接丢弃。
+  // force=true 用于进页面/手动刷新；不带 force 时同一账号已加载过就不再打网关。
+  async function loadYishuHuanfuRecords(accountId: string, force = false) {
+    const requestedAccountId = String(accountId || '').trim()
+    if (!requestedAccountId)
+      return false
+    if (yishuHuanfuRecordsAccountId.value !== requestedAccountId)
+      clearYishuHuanfuRecords()
+    yishuHuanfuRecordsAccountId.value = requestedAccountId
+    // 同一账号的请求还在路上，别叠加第二个。
+    if (yishuHuanfuRecordsLoading.value)
+      return false
+    if (!force && yishuHuanfuRecordsLoaded.value)
+      return true
+    yishuHuanfuRecordsLoading.value = true
+    try {
+      const response = await api.get('/api/activity-center/yishuhuanfu/records', {
+        headers: { 'x-account-id': requestedAccountId },
+        skipErrorToast: true,
+      } as any)
+      const payload = record(responsePayload(response.data))
+      // 请求期间又切了账号：这份回包属于上一个账号，写进去就是串号。
+      if (yishuHuanfuRecordsAccountId.value !== requestedAccountId)
+        return false
+      yishuHuanfuRecords.value = records(payload.records).map(entry => ({
+        timestamp: text(entry.timestamp),
+        gid: text(entry.gid),
+        count: text(entry.count),
+        total: text(entry.total),
+        name: text(entry.name),
+        avatar: text(entry.avatar),
+        level: text(entry.level),
+        commission: text(entry.commission),
+      }))
+      yishuHuanfuRecordsNote.value = text(payload.message)
+      yishuHuanfuRecordsLoaded.value = true
+      return true
+    } catch (error) {
+      if (yishuHuanfuRecordsAccountId.value === requestedAccountId)
+        yishuHuanfuRecordsNote.value = errorMessage(error, '收购记录加载失败')
+      return false
+    } finally {
+      // 只有仍然属于这个账号时才关掉 loading，避免旧请求把新账号的加载态提前结束。
+      if (yishuHuanfuRecordsAccountId.value === requestedAccountId)
+        yishuHuanfuRecordsLoading.value = false
+    }
+  }
+
+  function clearYishuHuanfuRecords() {
+    yishuHuanfuRecords.value = []
+    yishuHuanfuRecordsLoading.value = false
+    yishuHuanfuRecordsNote.value = ''
+    yishuHuanfuRecordsLoaded.value = false
+    yishuHuanfuRecordsAccountId.value = ''
+  }
+
+  // 刷新本人铺子的今日行情（cmd 92）。旧实现打的是 cmd 95，而 95 其实是收购记录列表，
+  // 回包不带行情字段，所以这个按钮以前点了没反应。
+  function refreshYishuHuanfuQuote(accountId: string) {
+    return mutate('refreshYishuHuanfuQuote', '/yishuhuanfu/quote/refresh', accountId)
+  }
+
+  // 兑换下单：index 是目录序号，count 是数量。
+  async function exchangeYishuHuanfuGoods(accountId: string, index: number, count = 1) {
+    const result = await mutate('exchangeYishuHuanfuGoods', '/yishuhuanfu/exchange', accountId, { index, count })
+    // 兑换会改变这一档的剩余可兑次数，而目录（cmd 97）不在快照里：
+    // 不重拉的话界面会一直显示兑换前的「限购 15/28」，用户看不到次数被扣。
+    if (result)
+      await loadYishuHuanfuCatalog(accountId)
+    return result
+  }
+
+  // 目录是独立命令，进入活动页时单独拉一次，并把结果并回当前快照。
+  // 每次都真打一次 cmd 97：价格与剩余次数会随当日行情变，缓存住反而展示旧价。
+  async function loadYishuHuanfuCatalog(accountId: string) {
+    const requestedAccountId = String(accountId || '').trim()
+    if (!requestedAccountId)
+      return false
+    try {
+      const response = await api.get('/api/activity-center/yishuhuanfu/catalog', {
+        headers: { 'x-account-id': requestedAccountId },
+        skipErrorToast: true,
+      } as any)
+      const payload = record(responsePayload(response.data))
+      const current = record(snapshot.value)
+      const detail = record(current.yishuHuanfu)
+      if (Object.keys(detail).length === 0)
+        return false
+      const catalog = records(payload.catalog).map(entry => ({
+        index: finiteNumber(first(entry.index)) || 0,
+        itemId: entry.itemId === null || entry.itemId === undefined ? null : text(entry.itemId),
+        name: text(entry.name),
+        nameKnown: bool(entry.nameKnown, entry.name_known),
+        price: text(entry.price),
+        status: finiteNumber(first(entry.status)) || 0,
+        limit: text(entry.limit),
+        exchanged: text(entry.exchanged, '0'),
+        remaining: text(entry.remaining, subtractText(text(entry.limit), text(entry.exchanged, '0'))),
+        image: text(entry.image),
+        exchangeable: bool(entry.exchangeable),
+      }))
+      const actions = record(detail.actions)
+      const exchangeEnabled = catalog.length > 0 && bool(first(detail.active))
+      applySnapshot({
+        ...current,
+        yishuHuanfu: {
+          ...detail,
+          catalog,
+          catalogLoaded: true,
+          actions: {
+            ...actions,
+            exchange: {
+              ...record(actions.exchange),
+              enabled: exchangeEnabled,
+              available: exchangeEnabled,
+              availabilityKnown: true,
+            },
+          },
+        },
+      })
+      return true
+    } catch {
+      return false
+    }
+  }
+
   function giftQixiSachet(accountId: string, friendGid: string, messageTextId = 15) {
     return mutate('giftQixiSachet', '/qixi/gift', accountId, { friendGid, messageTextId })
+  }
+
+  /**
+   * 查任意 GID 的铺子行情（cmd 92）。好友列表里的铺子本来就是这条命令查出来的，
+   * 这里只是放开「手动填 GID」——蜜薯能卖给陌生人，不需要先加好友。
+   * 返回结构与好友比价列表一致，界面可以复用同一套额度/单价渲染。
+   */
+  async function queryYishuHuanfuShopQuote(accountId: string, gid: string): Promise<YishuHuanfuFriendShopDto | null> {
+    const requestedAccountId = String(accountId || '').trim()
+    const targetGid = String(gid || '').trim()
+    if (!requestedAccountId || !targetGid)
+      return null
+    const response = await api.get('/api/activity-center/yishuhuanfu/shop', {
+      headers: { 'x-account-id': requestedAccountId },
+      params: { friendGid: targetGid },
+      skipErrorToast: true,
+    } as any)
+    const payload = record(responsePayload(response.data))
+    const shop = record(payload.shop)
+    const price = text(payload.price)
+    const bonus = text(payload.bonus)
+    const totalPrice = text(payload.totalPrice, payload.total_price, price)
+    return {
+      gid: text(shop.gid, payload.targetGid, targetGid),
+      name: text(shop.name),
+      avatar: text(shop.avatar),
+      level: text(shop.level),
+      own: bool(payload.own),
+      price,
+      bonus,
+      totalPrice,
+      quota: text(payload.quota),
+      quotaCap: text(payload.quotaCap, payload.quota_cap),
+      quotaUsed: text(payload.quotaUsed, payload.quota_used),
+      canSell: payload.canSell === null || payload.canSell === undefined ? null : bool(payload.canSell, payload.can_sell),
+      // 后端没带这个字段时按「有标识」处理，避免查询接口一升级就把按钮全变灰。
+      shareKeyKnown: payload.shareKeyKnown === undefined && payload.share_key_known === undefined
+        ? true
+        : bool(payload.shareKeyKnown, payload.share_key_known),
+      shareKey: text(payload.shareKey, payload.share_key),
+      shareKeySource: text(payload.shareKeySource, payload.share_key_source) === 'manual' ? 'manual' : 'share',
+      unlimited: bool(payload.own),
+      via: 'friend',
+      panelAccount: '',
+    }
+  }
+
+  // 把自己铺子的剩余接收额度（cmd 92）并回快照，供进度条展示。
+  async function loadYishuHuanfuShop(accountId: string) {
+    const requestedAccountId = String(accountId || '').trim()
+    if (!requestedAccountId)
+      return false
+    try {
+      const response = await api.get('/api/activity-center/yishuhuanfu/shop', {
+        headers: { 'x-account-id': requestedAccountId },
+        skipErrorToast: true,
+      } as any)
+      const payload = record(responsePayload(response.data))
+      const current = record(snapshot.value)
+      const detail = record(current.yishuHuanfu)
+      if (Object.keys(detail).length === 0)
+        return false
+      const quota = payload.quota === null || payload.quota === undefined ? null : text(payload.quota)
+      if (quota === null)
+        return false
+      const shop = record(detail.shop)
+      applySnapshot({
+        ...current,
+        yishuHuanfu: {
+          ...detail,
+          shop: {
+            ...shop,
+            quota,
+            quotaCap: text(payload.quotaCap, payload.quota_cap, text(shop.quotaCap)),
+            quotaUsed: payload.quotaUsed === null || payload.quotaUsed === undefined
+              ? null
+              : text(payload.quotaUsed),
+          },
+        },
+      })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * 好友铺子比价：把好友列表逐个丢给 cmd 92 查今日收购价。
+   * force 为真时跳过后端 3 分钟缓存，用于手动刷新。
+   */
+  async function scanYishuHuanfuFriendShops(accountId: string, force = false) {
+    const requestedAccountId = String(accountId || '').trim()
+    if (!requestedAccountId || yishuHuanfuFriendShopsLoading.value)
+      return false
+    // 换账号先清空上一个账号的比价结果（同步执行，界面上不会闪别人的好友）。
+    if (yishuHuanfuFriendShopsAccountId.value !== requestedAccountId)
+      clearYishuHuanfuFriendShops()
+    yishuHuanfuFriendShopsAccountId.value = requestedAccountId
+    yishuHuanfuFriendShopsLoading.value = true
+    try {
+      const response = await api.get('/api/activity-center/yishuhuanfu/friends', {
+        headers: { 'x-account-id': requestedAccountId },
+        params: force ? { force: 1 } : {},
+        skipErrorToast: true,
+      } as any)
+      const payload = record(responsePayload(response.data))
+      // 扫描期间切了账号：这份结果属于上一个账号，丢掉。
+      if (yishuHuanfuFriendShopsAccountId.value !== requestedAccountId)
+        return false
+      yishuHuanfuFriendShops.value = records(payload.shops).map((entry) => {
+        const price = text(entry.price)
+        const bonus = text(entry.bonus)
+        // 后端会给 totalPrice；老版本后端没有时按基础价 + 加成兜底，别退回只显示基础价。
+        const totalPrice = text(entry.totalPrice, entry.total_price)
+          || String(Number(price || '0') + Number(bonus || '0'))
+        return {
+          gid: text(entry.gid),
+          name: text(entry.name),
+          avatar: text(entry.avatar),
+          level: text(entry.level),
+          own: bool(entry.own),
+          price,
+          bonus,
+          totalPrice,
+          quota: text(entry.quota),
+          quotaCap: text(entry.quotaCap, entry.quota_cap),
+          quotaUsed: text(entry.quotaUsed, entry.quota_used),
+          // can_sell 是三态：缺字段时保持 null（按可卖处理），只有明确 false 才禁卖。
+          canSell: entry.canSell === undefined || entry.canSell === null
+            ? null
+            : bool(entry.canSell, entry.can_sell),
+          // 自家铺子不占好友额度，界面固定显示「不限」。
+          unlimited: bool(entry.unlimited) || bool(entry.own),
+          // 缺字段时按「有标识」处理，否则一次后端升级会把整排按钮变灰。
+          shareKeyKnown: entry.shareKeyKnown === undefined && entry.share_key_known === undefined
+            ? true
+            : bool(entry.shareKeyKnown, entry.share_key_known),
+          shareKey: text(entry.shareKey, entry.share_key),
+          shareKeySource: text(entry.shareKeySource, entry.share_key_source) === 'manual' ? 'manual' : 'share',
+          via: (text(entry.via) || (bool(entry.own) ? 'own' : 'friend')) as 'own' | 'friend' | 'panel',
+          panelAccount: text(entry.panelAccount, entry.panel_account),
+        }
+      })
+      yishuHuanfuFriendScanAt.value = finiteNumber(first(payload.scannedAt, payload.scanned_at)) || Date.now()
+      const scanned = finiteNumber(first(payload.scanned)) || 0
+      const failed = finiteNumber(first(payload.failed)) || 0
+      const friendListError = text(payload.friendListError, payload.friend_list_error)
+      const panelFriendCount = finiteNumber(first(payload.panelFriendCount, payload.panel_friend_count)) || 0
+      const pendingCount = finiteNumber(first(payload.pendingCount, payload.pending_count)) || 0
+      // 被 1034184 挡回来的铺子：后端一条存档都没删，这里只提示「换账号再试」。
+      const blockedRaw = Array.isArray(payload.blockedShops)
+        ? payload.blockedShops
+        : Array.isArray(payload.blocked_shops) ? payload.blocked_shops : []
+      yishuHuanfuBlockedShops.value = blockedRaw
+        .map((entry: any) => ({ gid: text(entry?.gid), name: text(entry?.name) }))
+        .filter((entry: YishuHuanfuBlockedShopDto) => !!entry.gid)
+      const blockedCount = yishuHuanfuBlockedShops.value.length
+      yishuHuanfuFriendScanNote.value = friendListError
+        || (scanned === 0
+          ? (blockedCount ? `本账号查价被服务端限了（${blockedCount} 家回「分享链接已失效」），换账号再扫一次` : '没有可查询的铺子')
+          : `已扫描 ${yishuHuanfuFriendShops.value.length} 个铺子`
+            + `${panelFriendCount ? `（含其它账号 ${panelFriendCount} 个）` : ''}`
+            + `${blockedCount ? `，本账号被限 ${blockedCount} 家没查到（标识都还在，换账号可查）` : ''}`
+            + `${failed ? `，${failed} 个查询失败` : ''}`
+            + `${pendingCount ? `，还有 ${pendingCount} 个候选待下一轮轮换` : ''}`)
+      return true
+    } catch (scanError) {
+      if (yishuHuanfuFriendShopsAccountId.value === requestedAccountId)
+        yishuHuanfuFriendScanNote.value = errorMessage(scanError, '好友铺子比价失败')
+      return false
+    } finally {
+      if (yishuHuanfuFriendShopsAccountId.value === requestedAccountId)
+        yishuHuanfuFriendShopsLoading.value = false
+    }
+  }
+
+  // 手动导入好友当天的分享标识：面板外的真人好友只有先导入标识才卖得进去。
+  // 导入后立即重扫一次比价，让「能不能卖」的标记跟着变。
+  // 把某家铺子移出比价列表：删掉它的分享标识存档，比价池自然就没这条了。
+  // 面板账号下次分享会重新落盘，所以这是「这次不想看它」，不是永久屏蔽。
+  async function forgetYishuHuanfuShareKey(accountId: string, gid: string) {
+    const result = await mutate('forgetYishuHuanfuShareKey', '/yishuhuanfu/share-key/remove', accountId, { gid })
+    if (result)
+      await scanYishuHuanfuFriendShops(accountId, true)
+    return result
+  }
+
+  async function importYishuHuanfuShareKey(accountId: string, gid: string, text: string) {
+    const result = await mutate('importYishuHuanfuShareKey', '/yishuhuanfu/share-key', accountId, { gid, text })
+    // 补完标识后顺手重扫比价，但不等它：一次全量扫描要串几十个 cmd 92，
+    // 等它会把「保存」之后的流程卡住十几秒，页面也迟迟拿不到这家铺子的新行情。
+    if (result)
+      void scanYishuHuanfuFriendShops(accountId, true)
+    return result
+  }
+
+  function clearYishuHuanfuFriendShops() {
+    yishuHuanfuFriendShops.value = []
+    yishuHuanfuFriendShopsLoading.value = false
+    yishuHuanfuFriendScanAt.value = 0
+    yishuHuanfuFriendScanNote.value = ''
+    yishuHuanfuBlockedShops.value = []
+    yishuHuanfuFriendShopsAccountId.value = ''
   }
 
   function claimQingMeiDailySeed(accountId: string) {
@@ -2163,6 +2968,12 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     constellation,
     qixi,
     qingMei,
+    yishuHuanfu,
+    yishuHuanfuFriendShops,
+    yishuHuanfuFriendShopsLoading,
+    yishuHuanfuFriendScanAt,
+    yishuHuanfuFriendScanNote,
+    yishuHuanfuBlockedShops,
     charity,
     weather,
     weatherFriends,
@@ -2188,6 +2999,24 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     exchangeStarSandGoods,
     claimQixiBridgeRewards,
     giftQixiSachet,
+    claimYishuHuanfuSeeds,
+    sellYishuHuanfuSweetPotato,
+    shareYishuHuanfuShop,
+    refreshYishuHuanfuQuote,
+    exchangeYishuHuanfuGoods,
+    importYishuHuanfuShareKey,
+    forgetYishuHuanfuShareKey,
+    loadYishuHuanfuCatalog,
+    loadYishuHuanfuShop,
+    queryYishuHuanfuShopQuote,
+    loadYishuHuanfuRecords,
+    claimYishuHuanfuCommission,
+    yishuHuanfuRecords,
+    yishuHuanfuRecordsLoading,
+    yishuHuanfuRecordsNote,
+    clearYishuHuanfuRecords,
+    scanYishuHuanfuFriendShops,
+    clearYishuHuanfuFriendShops,
     claimQingMeiDailySeed,
     startQingMeiBrew,
     continueQingMeiBrew,

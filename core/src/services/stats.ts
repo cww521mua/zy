@@ -50,8 +50,6 @@ interface OperationsMap {
     sell: number;
     upgrade: number;
     levelUp: number;
-    weed: number;
-    bug: number;
 }
 
 const operations: OperationsMap = {
@@ -65,8 +63,6 @@ const operations: OperationsMap = {
     sell: 0,
     upgrade: 0,
     levelUp: 0,
-    weed: 0,
-    bug: 0,
 };
 
 const ranchOperations: Record<string, number> = {
@@ -127,27 +123,12 @@ let currentAccountId: string | null = null;
 let sessionStartedAt = Date.now();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** worker 侧注入：把每次操作计数实时送到主进程做推送；主进程不注入，避免自身循环。 */
-type OperationEventReporter = (event: { type: string, count: number, scene: 'farm' | 'ranch', accountId: string }) => void;
-let operationEventReporter: OperationEventReporter | null = null;
-
-function setOperationEventReporter(reporter: OperationEventReporter | null): void {
-    operationEventReporter = reporter;
-}
-
 function recordOperation(type: string, count: number = 1, scene: 'farm' | 'ranch' = 'farm'): void {
     checkAndResetDailyStats();
     const target = scene === 'ranch' ? ranchOperations : operations;
     if (target[type] !== undefined) {
         target[type] += count;
         scheduleSave();
-        if (operationEventReporter && count > 0) {
-            try {
-                operationEventReporter({ type, count, scene, accountId: String(process.env.FARM_ACCOUNT_ID || '') });
-            } catch {
-                // 推送失败不能影响业务计数
-            }
-        }
     }
 }
 
@@ -321,7 +302,6 @@ function saveStats(): void {
 
 module.exports = {
     recordOperation,
-    setOperationEventReporter,
     initStats,
     initStatsWithPersistence,
     updateStats,

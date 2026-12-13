@@ -771,6 +771,53 @@ async function startQqLogin() {
   }
 }
 
+
+/**
+ * 手动初始化扫码能力。
+ *
+ * 扫几轮之后 NapCat 内核会卡死（QRCode Get Error / 工作流锁释放不掉），以前只能上服务器
+ * 重启服务。现在把这件事做成按钮：内核确实坏了才重启 NapCat（异步，约 20s），
+ * 这里按返回结果决定是立刻取码还是等倒计时。
+ */
+async function initQqLoginCore() {
+  if (qqInitLoading.value)
+    return
+  qqInitLoading.value = true
+  qqError.value = ''
+  qqStatus.value = '正在初始化扫码内核…'
+  try {
+    const response = await api.post('/api/qq-login/reinit', undefined, { timeout: 60000 } as any)
+    const payload = ensureQqApiOk(response, '初始化扫码内核失败')
+    const data = payload?.data || {}
+    if (data.restarting === true) {
+      const seconds = Math.max(10, Math.ceil(Number(data.retryAfterMs || 20000) / 1000))
+      qqStatus.value = String(data.message || `扫码内核正在重启，${seconds} 秒后自动重试`)
+      // 后端是异步重启，倒计时结束后自动取码；超时没起来也只是再显示一次失败 + 冷却。
+      qqAutoRefreshAfterInit = true
+      startQqCooldown(seconds)
+    }
+    else {
+      // 内核能响应：要么已就绪，要么只是宿主 QQ 掉登录（waiting_qrcode）。
+      // 后者不需要重启，直接把宿主登录二维码取出来展示，扫一下就恢复。
+      qqStatus.value = data.coreReady === true
+        ? '扫码内核已就绪，正在获取二维码…'
+        : '扫码内核未登录，正在获取登录二维码…'
+      qqAutoRefreshAfterInit = false
+      stopQqCooldown()
+      void startQqLogin()
+    }
+  }
+  catch (error: any) {
+    const retryMs = getApiRetryAfterMs(error)
+    qqError.value = getApiErrorMessage(error, '初始化扫码内核失败')
+    startQqCooldown(retryMs > 0 ? Math.ceil(retryMs / 1000) : 20)
+    qqStatus.value = '初始化失败'
+  }
+  finally {
+    qqInitLoading.value = false
+  }
+}
+
 function close() {
   resetWxLogin()
   resetQqLogin()

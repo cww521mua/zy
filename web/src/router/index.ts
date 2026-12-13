@@ -11,16 +11,8 @@ NProgress.configure({ showSpinner: false })
 type TokenCheckResult = 'valid' | 'unauthorized' | 'unavailable'
 
 const adminToken = useStorage('admin_token', '')
-const userInfoRef = useStorage<any>('user_info', null)
 let validatedToken = ''
 let validatingPromise: Promise<TokenCheckResult> | null = null
-
-function currentRole(): string {
-  const info = userInfoRef.value
-  if (!info || typeof info !== 'object')
-    return ''
-  return String(info.role || '')
-}
 
 async function ensureTokenValid(): Promise<TokenCheckResult> {
   const token = String(adminToken.value || '').trim()
@@ -41,14 +33,6 @@ async function ensureTokenValid(): Promise<TokenCheckResult> {
     if (ok) {
       validatedToken = token
       useAppUpdateStore().notifyBackendReachable()
-      const payload = res.data.data || {}
-      const existing = userInfoRef.value && typeof userInfoRef.value === 'object' ? userInfoRef.value : {}
-      userInfoRef.value = {
-        ...existing,
-        username: payload.username || existing.username || '',
-        role: payload.role === 'admin' ? 'admin' : 'user',
-        expiresAt: Number(payload.expiresAt || 0),
-      }
       return 'valid'
     }
     return 'unauthorized'
@@ -71,20 +55,12 @@ const router = createRouter({
     {
       path: '/',
       component: () => import('@/layouts/DefaultLayout.vue'),
-      children: [
-        ...allMenuRoutes.map(route => ({
-          path: route.path,
-          name: route.name,
-          component: route.component,
-          meta: route.meta,
-        })),
-        {
-          path: 'admin/cardkeys',
-          name: 'admin-cardkeys',
-          component: () => import('@/views/AdminCardKeys.vue'),
-          meta: { adminOnly: true },
-        },
-      ],
+      children: allMenuRoutes.map(route => ({
+        path: route.path,
+        name: route.name,
+        component: route.component,
+        meta: route.meta,
+      })),
     },
     {
       path: '/mystery-shop',
@@ -128,9 +104,6 @@ router.beforeEach(async (to, _from) => {
     validatedToken = ''
     return { name: 'login' }
   }
-
-  if (to.meta.adminOnly && currentRole() !== 'admin')
-    return { name: 'dashboard' }
 
   return true
 })

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import type { AutomationSettingsFormModel } from '@/components/settings/AutomationSettingsForm.vue'
 import type { ReleasesSummary, RollbackReleaseItem } from '@/components/settings/ReleaseRollbackPanel.vue'
-import type { DailyReportConfig, PushChannelChange, PushTargetConfig, RealtimePushConfig } from '@/stores/setting'
+import type { PushChannelChange } from '@/stores/setting'
 import { NButton } from 'naive-ui/es/button'
 import { NTab } from 'naive-ui/es/tabs'
 import { NTimePicker } from 'naive-ui/es/time-picker'
+import type { CodeHealthItem } from '@/stores/account'
+import { useNow } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -12,11 +13,12 @@ import api, { getApiErrorMessage } from '@/api'
 import AccountModal from '@/components/AccountModal.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import PageTabs from '@/components/PageTabs.vue'
+import AccountKeepAliveCard from '@/components/settings/AccountKeepAliveCard.vue'
 import AutomationSettingsForm from '@/components/settings/AutomationSettingsForm.vue'
 import BagSeedPriorityItem from '@/components/settings/BagSeedPriorityItem.vue'
+import QQBotPushSettings from '@/components/settings/QQBotPushSettings.vue'
 import PushChannelsManager from '@/components/settings/PushChannelsManager.vue'
 import UserPushPanel from '@/components/settings/UserPushPanel.vue'
-import UserPushBinding from '@/components/settings/UserPushBinding.vue'
 import ReleaseRollbackPanel from '@/components/settings/ReleaseRollbackPanel.vue'
 import SmtpSettings from '@/components/settings/SmtpSettings.vue'
 import GiftCodeRedeemCard from '@/components/settings/GiftCodeRedeemCard.vue'
@@ -30,9 +32,12 @@ import { useUnsavedEditGuard } from '@/composables/useUnsavedEditGuard'
 import { getPlatformClass, getPlatformLabel, useAccountStore } from '@/stores/account'
 import { useAppUpdateStore } from '@/stores/app-update'
 import { getPushChannelLabel, normalizeOfflineConfig, useSettingStore } from '@/stores/setting'
+import { useQqBotPushStore } from '@/stores/qqBotPush'
 import { useStatusStore } from '@/stores/status'
 import { useToastStore } from '@/stores/toast'
 import { useUserStore } from '@/stores/user'
+import { getAccountRuntimeStatus, isAccountActive } from '@/utils/account-runtime'
+import { getCredentialStatus, getWxPreflightBadge, getWxPreflightSummary } from '@/utils/credential-status'
 
 const fertilizerLandTypeOptions = [
   { label: '蓝晶土地', value: 'blue-crystal' },
@@ -50,12 +55,13 @@ const accountStore = useAccountStore()
 const userStore = useUserStore()
 const settingStore = useSettingStore()
 const statusStore = useStatusStore()
+const qqBotStore = useQqBotPushStore()
 const appUpdateStore = useAppUpdateStore()
 const toast = useToastStore()
 
-type SettingsTab = 'account' | 'strategy' | 'automation' | 'push' | 'default' | 'system'
+type SettingsTab = 'account' | 'strategy' | 'automation' | 'system'
 const storedTab = localStorage.getItem('settings-active-tab')
-const settingsTabKeys: SettingsTab[] = ['account', 'strategy', 'automation', 'push', 'default', 'system']
+const settingsTabKeys: SettingsTab[] = ['account', 'strategy', 'automation', 'system']
 // 牧场的自动化与养殖策略已移到「牧场策略」页，设置页只保留账号与系统。
 const ranchTabKeys: SettingsTab[] = ['account', 'system']
 const queryTab = String(route.query.tab || '')
@@ -86,23 +92,10 @@ const tabs = [
   { key: 'account', label: '账号管理', icon: 'i-carbon-user-profile' },
   { key: 'strategy', label: '策略设置', icon: 'i-carbon-settings-adjust' },
   { key: 'automation', label: '自动控制', icon: 'i-carbon-settings-adjust' },
-  { key: 'push', label: '推送', icon: 'i-carbon-notification' },
-  { key: 'default', label: '默认策略', icon: 'i-carbon-template' },
   { key: 'system', label: '系统设置', icon: 'i-carbon-settings' },
 ] as const
 
-const visibleTabs = computed(() => {
-  const list = inRanch.value ? tabs.filter(tab => ranchTabKeys.includes(tab.key)) : tabs
-  // 系统配置属于管理员数据；普通用户有自己的推送和默认策略 tab。
-  if (!userStore.isAdmin)
-    return list.filter(tab => tab.key !== 'system')
-  return list
-})
-
-watch(() => userStore.isAdmin, (isAdminUser) => {
-  if (!isAdminUser && activeTab.value === 'system')
-    activeTab.value = 'account'
-}, { immediate: true })
+const visibleTabs = computed(() => inRanch.value ? tabs.filter(tab => ranchTabKeys.includes(tab.key)) : tabs)
 
 function setActiveTab(value: string) {
   if (tabs.some(tab => tab.key === value))
@@ -128,7 +121,9 @@ function showAlert(message: string, type: 'primary' | 'danger' = 'primary') {
 }
 
 // ==================== 账号管理 ====================
-const { accounts, loading: accountsLoading, currentAccountId } = storeToRefs(accountStore)
+const { accounts, loading: accountsLoading, currentAccountId, codeHealth } = storeToRefs(accountStore)
+/** 每秒走一次的表针：凭证剩余时间、掉线重登倒计时都靠它刷新。 */
+const now = useNow({ interval: 1000 })
 const { status: runtimeStatus } = storeToRefs(statusStore)
 const analyticsSortByMap: Record<string, string> = {
   max_exp: 'exp',
@@ -167,8 +162,29 @@ function handleAccountAvatarError(account: any) {
     accountAvatarErrors.value.add(accountId)
 }
 
-const stoppedAccounts = computed(() => accounts.value.filter((acc: any) => !acc.running))
+const stoppedAccounts = computed(() => accounts.value.filter((acc: any) => !isAccountActive(acc)))
 const stoppedAccountsCount = computed(() => stoppedAccounts.value.length)
+const wxAccountCount = computed(() => accounts.value.filter((acc: any) => acc.platform === 'wx').length)
+
+/** 账号运行态（含掉线重登倒计时）；旧接口没有 runtimeState 时回落到 running。 */
+function runtimeState(acc: any) {
+  return getAccountRuntimeStatus(acc, now.value.getTime())
+}
+
+/** 访问凭证剩余时间；判定逻辑抽到纯函数里，便于回归测试。 */
+function credentialStatus(acc: any) {
+  return getCredentialStatus(acc, now.value.getTime())
+}
+
+/** 免扫码续期能力标记；QQ 账号返回 null 不渲染。 */
+function wxPreflightBadge(acc: any) {
+  return getWxPreflightBadge(acc)
+}
+
+/** 上次自动续期 · 今日成功 · 今日失败；旧版服务字段缺失时返回 null 不渲染。 */
+function wxPreflightSummary(acc: any) {
+  return getWxPreflightSummary(acc, now.value.getTime())
+}
 
 onMounted(async () => {
   await accountStore.fetchAccounts()
@@ -179,8 +195,7 @@ onMounted(async () => {
     await loadStrategyData(currentAccountId.value)
   else
     await settingStore.fetchSettings('')
-  await loadAccountDevice()
-  await Promise.all([loadSystemConfig(), loadDevicePresets(), loadUpdateStatus(), loadDefaultStrategy(), loadUserDefaultStrategy()])
+  await Promise.all([loadSystemConfig(), loadDevicePresets(), loadUpdateStatus(), qqBotStore.ensureLoaded().catch(() => {})])
 })
 
 function openSettings(account: any) {
@@ -218,11 +233,14 @@ async function confirmDelete() {
 }
 
 async function toggleAccount(account: any) {
-  if (account.running) {
-    await accountStore.stopAccount(account.id)
+  try {
+    if (isAccountActive(account))
+      await accountStore.stopAccount(account.id)
+    else
+      await accountStore.startAccount(account.id)
   }
-  else {
-    await accountStore.startAccount(account.id)
+  catch (e: any) {
+    showAlert(`操作失败: ${e?.message || '未知错误'}`, 'danger')
   }
 }
 
@@ -266,6 +284,134 @@ async function confirmClearStopped() {
     clearStoppedLoading.value = false
   }
 }
+
+const refreshWxCredentialsLoading = ref(false)
+
+/** 续期全部微信账号授权：后端逐账号换 Code 并写回，结果按成功/失败/跳过汇总。 */
+async function refreshWxCredentials() {
+  if (refreshWxCredentialsLoading.value)
+    return
+  refreshWxCredentialsLoading.value = true
+  try {
+    const res = await accountStore.refreshWxCodes()
+    const data = res?.data || {}
+    const success = Number(data.success) || 0
+    const failed = Number(data.failed) || 0
+    const skipped = Number(data.skipped) || 0
+    const failureDetail = (Array.isArray(data.results) ? data.results : [])
+      .filter((item: any) => !item.ok)
+      .map((item: any) => `${item.name}：${item.error || '续期失败'}`)
+      .join('；')
+    if (!res?.ok && success === 0) {
+      showAlert([res?.error, failureDetail].filter(Boolean).join('\n') || '微信授权续期失败', 'danger')
+      return
+    }
+    const summary = `续期完成：成功 ${success} 个${failed > 0 ? `，失败 ${failed} 个` : ''}${skipped > 0 ? `，跳过 ${skipped} 个（缺少长效凭证）` : ''}`
+    showAlert(failureDetail ? `${summary}\n${failureDetail}` : summary, failed > 0 ? 'danger' : 'primary')
+  }
+  catch (e: any) {
+    showAlert(`续期失败: ${e?.message || '未知错误'}`, 'danger')
+  }
+  finally {
+    refreshWxCredentialsLoading.value = false
+  }
+}
+
+/* ---------- Code 过期自动监听 ---------- */
+
+/** 同一账号同一状态 10 分钟内只自动补一次，避免 10 秒轮询反复打续期接口。 */
+const AUTO_FIX_COOLDOWN_MS = 10 * 60_000
+const autoFixAttempts = new Map<string, number>()
+const codeFixing = ref<Set<string>>(new Set())
+const codeFixResults = ref<Record<string, { ok: boolean, message: string }>>({})
+const manualAlerted = ref<Set<string>>(new Set())
+const autoFixDisabled = ref<Set<string>>(new Set())
+
+const codeAlerts = computed(() => (codeHealth.value || []).filter(
+  (item: CodeHealthItem) => item.level !== 'ok' && item.level !== 'unknown',
+))
+
+function codeLevelLabel(level: CodeHealthItem['level']) {
+  const labels: Record<string, string> = {
+    expiring: '即将过期',
+    expired: '已过期',
+    refresh_failed: '续期失败',
+    offline: '掉线待补码',
+  }
+  return labels[level] || String(level)
+}
+
+/** 自动补 Code：优先走后端免扫码换码 / 重签；失败后转为「需手动补 Code」。 */
+async function tryAutoFix(item: CodeHealthItem, force = false) {
+  if (codeFixing.value.has(item.accountId))
+    return
+  if (!force && autoFixDisabled.value.has(item.accountId))
+    return
+  const key = `${item.accountId}:${item.level}`
+  const last = autoFixAttempts.get(key) || 0
+  if (!force && Date.now() - last < AUTO_FIX_COOLDOWN_MS)
+    return
+  autoFixAttempts.set(key, Date.now())
+  codeFixing.value = new Set([...codeFixing.value, item.accountId])
+  try {
+    const res = await accountStore.autoFixCode(item.accountId)
+    const ok = !!res?.ok
+    const message = ok
+      ? '已自动补 Code，账号已重新上线'
+      : (res?.error || '自动补 Code 失败，请手动补 Code')
+    codeFixResults.value = { ...codeFixResults.value, [item.accountId]: { ok, message } }
+    const disabled = new Set(autoFixDisabled.value)
+    if (ok) {
+      disabled.delete(item.accountId)
+      manualAlerted.value = new Set([...manualAlerted.value].filter(id => id !== item.accountId))
+    }
+    else {
+      // 失败不再自动重试，等用户点「重试」或手动补 Code，避免每轮轮询都失败一次。
+      disabled.add(item.accountId)
+    }
+    autoFixDisabled.value = disabled
+  }
+  catch (e: any) {
+    codeFixResults.value = {
+      ...codeFixResults.value,
+      [item.accountId]: { ok: false, message: `自动补 Code 异常：${e?.message || '未知错误'}` },
+    }
+    autoFixDisabled.value = new Set([...autoFixDisabled.value, item.accountId])
+  }
+  finally {
+    const next = new Set(codeFixing.value)
+    next.delete(item.accountId)
+    codeFixing.value = next
+  }
+}
+
+/** 打开补 Code 弹窗：清空旧 Code，避免用户误把已失效的 Code 再保存一次。 */
+function openRefillCodeModal(item: CodeHealthItem) {
+  const acc: any = accounts.value.find((account: any) => String(account.id) === item.accountId)
+  editingAccount.value = {
+    ...(acc || { id: item.accountId, name: item.name, platform: item.platform }),
+    code: '',
+  }
+  showModal.value = true
+}
+
+watch(codeAlerts, (list) => {
+  for (const item of list) {
+    if (item.autoFixable && !autoFixDisabled.value.has(item.accountId)) {
+      void tryAutoFix(item)
+      continue
+    }
+    if (item.needsManual && !manualAlerted.value.has(item.accountId)) {
+      manualAlerted.value = new Set([...manualAlerted.value, item.accountId])
+      showAlert(`账号 ${item.name} 需要补 Code：${item.reason}。请点击「立即补 Code」重新扫码或填写新 Code。`, 'danger')
+    }
+  }
+  const alive = new Set(list.map(item => item.accountId))
+  for (const id of [...manualAlerted.value]) {
+    if (!alive.has(id))
+      manualAlerted.value = new Set([...manualAlerted.value].filter(key => key !== id))
+  }
+}, { immediate: true })
 
 // ==================== 策略设置 ====================
 const { settings, loading: settingsLoading, loadedAccountId } = storeToRefs(settingStore)
@@ -351,286 +497,6 @@ const BAG_FALLBACK_STRATEGY_OPTIONS = [
   { label: '最大普通肥净利润/时', value: 'max_fert_profit' },
   { label: '优先种植种子', value: 'preferred' },
 ]
-
-const ranchStrategyOptions = [
-  { label: '按已解锁等级', value: 'level' },
-  { label: '最大经验/时（快速升级）', value: 'max_exp' },
-  { label: '最大净金币/时（已扣成本）', value: 'max_gold' },
-  { label: '指定动物', value: 'preferred' },
-  { label: '优先背包幼崽', value: 'bag_priority' },
-]
-const ranchFallbackOptions = ranchStrategyOptions.filter(item => item.value !== 'bag_priority')
-
-const defaultAutomationSwitches: Array<[string, string]> = [
-  ['farm', '农场自动化'],
-  ['farm_harvest_tiangong', '天宫收获'],
-  ['farm_push', '农场推送'],
-  ['land_upgrade', '土地升级'],
-  ['friend', '好友自动化'],
-  ['friend_steal', '自动偷菜'],
-  ['friend_help', '自动帮忙'],
-  ['task', '任务奖励'],
-  ['sell', '自动出售'],
-  ['fertilizer_gift', '领取肥料礼物'],
-  ['mystery_shop_auto_buy', '神秘商店购买'],
-  ['ranch_harvest', '牧场收获'],
-  ['ranch_produce', '牧场产出'],
-  ['ranch_buy', '牧场自动补栏'],
-  ['ranch_activate_shed', '激活棚'],
-  ['ranch_upgrade', '牧场升级'],
-  ['ranch_sell', '牧场出售'],
-  ['ranch_clean', '牧场清理'],
-  ['ranch_grass', '补充牧草'],
-  ['ranch_grass_buy', '牧草不足时购买'],
-  ['ranch_fill_cans', '填充罐头'],
-  ['ranch_feed_normal', '普通罐头喂养'],
-  ['ranch_feed_organic', '有机罐头喂养'],
-  ['ranch_task', '牧场任务奖励'],
-  ['ranch_share', '牧场每日分享'],
-  ['ranch_daily_benefit', '牧场商城福利'],
-  ['ranch_friend_steal', '好友偷取产物'],
-  ['ranch_friend_clean', '好友清理'],
-  ['ranch_stroke', '自动抚摸'],
-  ['ranch_friend_mosquito', '自动放蚊子'],
-  ['yishu_claim_seed', '以薯换福领种子'],
-  ['yishu_share', '以薯换福分享'],
-  ['yishu_auto_sell', '以薯换福自动卖薯'],
-  ['yishu_claim_commission', '以薯换福领提成'],
-  ['yishu_sell_fallback_own', '好友收满卖给自己'],
-  ['solar_calendar_claim_events', '节令领直达奖励'],
-  ['solar_calendar_claim_seasons', '节令领季度奖励'],
-  ['solar_calendar_answer_quiz', '节令自动答题'],
-  ['muge_claim_rewards', '牧歌自动领奖励'],
-  ['muge_finish_survey', '牧歌结算人格'],
-]
-const defaultAutomationNumbers: Array<[string, string, number, number]> = [
-  ['ranch_check_minutes', '牧场巡查间隔（分钟）', 1, 60],
-  ['ranch_grass_threshold_percent', '牧草补充阈值（%）', 1, 100],
-  ['fertilizer_smart_seconds', '智能施肥间隔（秒）', 30, 3600],
-  ['yishu_scan_friend_limit', '以薯换福比价好友上限', 1, 50],
-  ['yishu_scan_interval_minutes', '以薯换福比价间隔（分钟）', 5, 720],
-  ['yishu_sell_min_count', '以薯换福达到数量才卖', 1, 10000],
-]
-
-function pickDefaultAutomation(source: any): Record<string, any> {
-  const picked: Record<string, any> = {}
-  for (const [key] of defaultAutomationSwitches) {
-    if (source && source[key] !== undefined) picked[key] = !!source[key]
-  }
-  for (const [key] of defaultAutomationNumbers) {
-    if (source && source[key] !== undefined) picked[key] = Number(source[key]) || 0
-  }
-  return picked
-}
-
-const defaultStrategyForm = ref({
-  plantingStrategy: 'max_exp',
-  ranchStrategy: 'level',
-  ranchBagFallback: 'level',
-  automation: {} as Record<string, any>,
-})
-const defaultStrategyLoading = ref(false)
-const defaultStrategySaving = ref(false)
-
-// 默认方案里的「自动控制」用与账号页相同的完整表单，而不是一组零散开关。
-// 表单 model 与 AutomationSettingsForm 共用类型，避免两份字段定义漂移。
-function createDefaultAutomationForm(): AutomationSettingsFormModel {
-  return {
-    automation: {
-      farm: false,
-      farm_harvest_tiangong: true,
-      task: false,
-      sell: true,
-      friend: false,
-      friend_auto_accept: true,
-      farm_push: false,
-      land_upgrade: true,
-      friend_steal: false,
-      friend_help: false,
-      friend_bad: true,
-      friend_help_exp_limit: false,
-      fertilizer_gift: false,
-      fertilizer_buy_organic: false,
-      fertilizer_buy_normal: false,
-      mystery_shop_auto_buy: false,
-      mystery_shop_allow_gold: true,
-      mystery_shop_allow_coupon: false,
-      mystery_shop_allow_gold_bean: false,
-      mystery_shop_allow_diamond: false,
-      mystery_shop_arrival_notify: false,
-      mystery_shop_purchase_notify: false,
-      fertilizer: 'none',
-      skip_own_weed_bug: false,
-      fertilizer_multi_season: false,
-      fertilizer_land_types: ['purple-gold', 'gold', 'black', 'red', 'normal'],
-      fertilizer_smart_seconds: 300,
-      show_manual_fertilizer: true,
-      ranch_strategy: 'level',
-      ranch_bag_fallback: 'level',
-      ranch_check_minutes: 5,
-      ranch_grass_threshold_percent: 30,
-    },
-    fertilizerBuyOrganicCount: 10,
-    fertilizerBuyOrganicThresholdHours: 10,
-    fertilizerBuyNormalCount: 10,
-    fertilizerBuyNormalThresholdHours: 10,
-    fertilizerBuyCheckIntervalMinutes: 30,
-    emailClaimHour: 10,
-    autoAcceptFriendMinLevel: 0,
-    autoAcceptRequireOwnLevel: false,
-    autoAcceptHarvestStealEnabled: true,
-    autoAcceptHarvestStealHarvest: 8,
-    autoAcceptHarvestStealSteal: 1,
-  }
-}
-const defaultPlanSection = ref<'strategy' | 'automation'>('strategy')
-const defaultAutomationForm = ref<AutomationSettingsFormModel>(createDefaultAutomationForm())
-const userAutomationForm = ref<AutomationSettingsFormModel>(createDefaultAutomationForm())
-
-async function loadDefaultStrategy() {
-  if (!userStore.isAdmin)
-    return
-  defaultStrategyLoading.value = true
-  try {
-    const { data } = await api.get('/api/settings/default')
-    if (data?.ok && data.data) {
-      const cfg = data.data
-      const base = createDefaultAutomationForm()
-      defaultAutomationForm.value = {
-        ...base,
-        ...(cfg as any),
-        automation: { ...base.automation, ...(cfg.automation || {}) },
-      }
-      defaultStrategyForm.value = {
-        plantingStrategy: cfg.plantingStrategy || 'max_exp',
-        ranchStrategy: cfg.automation?.ranch_strategy || 'level',
-        ranchBagFallback: cfg.automation?.ranch_bag_fallback || 'level',
-        automation: pickDefaultAutomation(cfg.automation),
-      }
-    }
-  }
-  catch {
-    // 默认配置读取失败时使用表单里的内置默认值
-  }
-  finally {
-    defaultStrategyLoading.value = false
-  }
-}
-
-async function saveDefaultStrategy() {
-  defaultStrategySaving.value = true
-  try {
-    const { data } = await api.post('/api/settings/default', {
-      plantingStrategy: defaultStrategyForm.value.plantingStrategy,
-      automation: {
-        ...defaultAutomationForm.value.automation,
-        ranch_strategy: defaultStrategyForm.value.ranchStrategy,
-        ranch_bag_fallback: defaultStrategyForm.value.ranchBagFallback,
-      },
-    })
-    if (data?.ok)
-      showAlert('新账号默认策略已保存', 'primary')
-    else
-      showAlert(data?.error || '保存失败', 'danger')
-  }
-  catch (error: any) {
-    showAlert(getApiErrorMessage(error, '保存失败'), 'danger')
-  }
-  finally {
-    defaultStrategySaving.value = false
-  }
-}
-
-const userDefaultForm = ref({
-  plantingStrategy: 'max_exp',
-  ranchStrategy: 'level',
-  ranchBagFallback: 'level',
-  automation: {} as Record<string, any>,
-})
-const userDefaultLoading = ref(false)
-const userDefaultSaving = ref(false)
-
-async function loadUserDefaultStrategy() {
-  if (userStore.isAdmin)
-    return
-  userDefaultLoading.value = true
-  try {
-    const { data } = await api.get('/api/user/default-strategy')
-    const cfg = data?.data
-    if (cfg) {
-      const base = createDefaultAutomationForm()
-      userAutomationForm.value = {
-        ...base,
-        ...(cfg as any),
-        automation: { ...base.automation, ...(cfg.automation || {}) },
-      }
-      userDefaultForm.value = {
-        plantingStrategy: cfg.plantingStrategy || 'max_exp',
-        ranchStrategy: cfg.automation?.ranch_strategy || 'level',
-        ranchBagFallback: cfg.automation?.ranch_bag_fallback || 'level',
-        automation: pickDefaultAutomation(cfg.automation),
-      }
-    }
-  }
-  catch { /* 使用内置默认值 */ }
-  finally {
-    userDefaultLoading.value = false
-  }
-}
-
-async function saveUserDefaultStrategy() {
-  userDefaultSaving.value = true
-  try {
-    const { data } = await api.post('/api/user/default-strategy', {
-      plantingStrategy: userDefaultForm.value.plantingStrategy,
-      automation: {
-        ...userAutomationForm.value.automation,
-        ranch_strategy: userDefaultForm.value.ranchStrategy,
-        ranch_bag_fallback: userDefaultForm.value.ranchBagFallback,
-      },
-    })
-    if (data?.ok)
-      showAlert('我的默认策略已保存', 'primary')
-    else
-      showAlert(data?.error || '保存失败', 'danger')
-  }
-  catch (error: any) {
-    showAlert(getApiErrorMessage(error, '保存失败'), 'danger')
-  }
-  finally {
-    userDefaultSaving.value = false
-  }
-}
-
-async function useCurrentAsDefault() {
-  if (!currentAccountId.value)
-    return
-  defaultStrategySaving.value = true
-  try {
-    const { data } = await api.get('/api/settings', { headers: { 'x-account-id': currentAccountId.value } })
-    if (data?.ok) {
-      const base = createDefaultAutomationForm()
-      defaultAutomationForm.value = {
-        ...base,
-        ...(data.data as any),
-        automation: { ...base.automation, ...(data.data.automation || {}) },
-      }
-      defaultStrategyForm.value = {
-        plantingStrategy: data.data.plantingStrategy || 'max_exp',
-        ranchStrategy: data.data.automation?.ranch_strategy || 'level',
-        ranchBagFallback: data.data.automation?.ranch_bag_fallback || 'level',
-        automation: pickDefaultAutomation(data.data.automation),
-      }
-      await saveDefaultStrategy()
-    }
-  }
-  catch (error: any) {
-    showAlert(getApiErrorMessage(error, '读取当前账号策略失败'), 'danger')
-  }
-  finally {
-    defaultStrategySaving.value = false
-  }
-}
 
 interface BagSeedItem {
   seedId: number
@@ -1154,10 +1020,8 @@ watch(currentAccountId, (accountId) => {
   bagSeedsRequestAccountId = ''
   bagSeedsLoadedAccountId = ''
   strategyPreviewLabel.value = null
-  if (accountId) {
+  if (accountId)
     loadStrategyData(accountId)
-    void loadAccountDevice()
-  }
 })
 
 watch(() => [
@@ -1223,6 +1087,12 @@ const localAutomationSettings = ref({
     fertilizer_land_types: [...defaultFertilizerLandTypes],
     fertilizer_smart_seconds: 300,
     show_manual_fertilizer: true,
+    solar_calendar_claim_events: true,
+    solar_calendar_claim_seasons: true,
+    solar_calendar_answer_quiz: true,
+    yishu_scan_friend_limit: 50,
+    yishu_scan_interval_minutes: 120,
+    yishu_sell_after_time: '14:00',
   },
   fertilizerBuyOrganicCount: 10,
   fertilizerBuyOrganicThresholdHours: 10,
@@ -1282,6 +1152,12 @@ function syncLocalAutomationSettings() {
         fertilizer_land_types: [...allFertilizerLandTypes],
         fertilizer_smart_seconds: 300,
         show_manual_fertilizer: true,
+        solar_calendar_claim_events: true,
+        solar_calendar_claim_seasons: true,
+        solar_calendar_answer_quiz: true,
+        yishu_scan_friend_limit: 50,
+        yishu_scan_interval_minutes: 120,
+        yishu_sell_after_time: '14:00',
       }
     }
     else {
@@ -1317,6 +1193,12 @@ function syncLocalAutomationSettings() {
         fertilizer_land_types: [...allFertilizerLandTypes],
         fertilizer_smart_seconds: 300,
         show_manual_fertilizer: true,
+        solar_calendar_claim_events: true,
+        solar_calendar_claim_seasons: true,
+        solar_calendar_answer_quiz: true,
+        yishu_scan_friend_limit: 50,
+        yishu_scan_interval_minutes: 120,
+        yishu_sell_after_time: '14:00',
       }
       localAutomationSettings.value.automation = {
         ...defaults,
@@ -1576,60 +1458,6 @@ async function handleSaveChannel(change: PushChannelChange, onDone: (ok: boolean
   }
 }
 
-async function handleSaveDailyReport(daily: DailyReportConfig, onDone: (ok: boolean) => void) {
-  offlineSaving.value = true
-  try {
-    const result = await settingStore.saveOfflineConfig({ dailyReport: daily })
-    if (result.ok) {
-      localOffline.value = normalizeOfflineConfig(settingStore.settings.offlineReminder)
-      showAlert('每日统计推送设置已保存', 'primary')
-    }
-    else {
-      showAlert(`保存定时报表失败: ${result.error || '未知错误'}`, 'danger')
-    }
-    onDone(result.ok)
-  }
-  finally {
-    offlineSaving.value = false
-  }
-}
-
-async function handleSavePushTargets(targets: PushTargetConfig[], onDone: (ok: boolean) => void) {
-  offlineSaving.value = true
-  try {
-    const result = await settingStore.saveOfflineConfig({ pushTargets: targets })
-    if (result.ok) {
-      localOffline.value = normalizeOfflineConfig(settingStore.settings.offlineReminder)
-      showAlert('推送账号已保存', 'primary')
-    }
-    else {
-      showAlert(`保存推送账号失败: ${result.error || '未知错误'}`, 'danger')
-    }
-    onDone(result.ok)
-  }
-  finally {
-    offlineSaving.value = false
-  }
-}
-
-async function handleSaveRealtimePush(realtime: RealtimePushConfig, onDone: (ok: boolean) => void) {
-  offlineSaving.value = true
-  try {
-    const result = await settingStore.saveOfflineConfig({ realtimePush: realtime })
-    if (result.ok) {
-      localOffline.value = normalizeOfflineConfig(settingStore.settings.offlineReminder)
-      showAlert('实时推送设置已保存', 'primary')
-    }
-    else {
-      showAlert(`保存实时推送失败: ${result.error || '未知错误'}`, 'danger')
-    }
-    onDone(result.ok)
-  }
-  finally {
-    offlineSaving.value = false
-  }
-}
-
 async function handleSaveOffline() {
   offlineSaving.value = true
   try {
@@ -1722,13 +1550,6 @@ const localLoginSettings = ref({
   qqQrLogin: false,
   napCatEndpoint: '',
   napCatSignature: '',
-  qqCaptureEnabled: false,
-  qqCaptureApiUrl: '',
-  announcementEnabled: false,
-  announcementContent: '',
-  qqGroupEnabled: false,
-  qqGroup: '',
-  qqGroupLink: '',
 })
 const devicePresets = ref<any[]>([])
 const selectedPresetId = ref('')
@@ -1763,100 +1584,6 @@ function normalizeLoginSettings(source: any) {
     qqQrLogin: typeof source?.qqQrLogin === 'boolean' ? source.qqQrLogin : false,
     napCatEndpoint: typeof source?.napCatEndpoint === 'string' ? source.napCatEndpoint.trim() : '',
     napCatSignature: typeof source?.napCatSignature === 'string' ? source.napCatSignature.trim() : '',
-    qqCaptureEnabled: source?.qqCaptureEnabled === true,
-    qqCaptureApiUrl: typeof source?.qqCaptureApiUrl === 'string' ? source.qqCaptureApiUrl.trim().replace(/\/+$/, '') : '',
-    announcementEnabled: typeof source?.announcementEnabled === 'boolean' ? source.announcementEnabled : false,
-    announcementContent: typeof source?.announcementContent === 'string' ? source.announcementContent : '',
-    qqGroupEnabled: typeof source?.qqGroupEnabled === 'boolean' ? source.qqGroupEnabled : false,
-    qqGroup: typeof source?.qqGroup === 'string' ? source.qqGroup.trim() : '',
-    qqGroupLink: typeof source?.qqGroupLink === 'string' ? source.qqGroupLink.trim() : '',
-  }
-}
-
-const accountDevice = ref<Record<string, any>>({
-  os: 'Android',
-  clientVersion: '',
-  sysSoftware: '',
-  network: 'wifi',
-  memory: '8192',
-  deviceId: '',
-  userAgent: '',
-})
-const accountDeviceLoading = ref(false)
-const accountDeviceSaving = ref(false)
-const selectedDevicePresetId = ref('')
-
-function applyAccountDevicePreset(rawId: string | number) {
-  const id = String(rawId ?? "")
-  const preset = devicePresets.value.find(item => item.id === id)
-  if (!preset)
-    return
-  selectedDevicePresetId.value = id
-  accountDevice.value = { ...accountDevice.value, ...preset.deviceInfo }
-}
-
-async function loadAccountDevice() {
-  if (!currentAccountId.value)
-    return
-  accountDeviceLoading.value = true
-  try {
-    const { data } = await api.get('/api/settings', { headers: { 'x-account-id': currentAccountId.value } })
-    if (data?.ok && data.data?.deviceInfo) {
-      accountDevice.value = { ...accountDevice.value, ...data.data.deviceInfo }
-    }
-    else {
-      await randomizeAccountDevice(false)
-    }
-  }
-  catch {
-    // 读取失败时保留表单默认值
-  }
-  finally {
-    accountDeviceLoading.value = false
-  }
-}
-
-async function randomizeAccountDevice(notify = true) {
-  if (!currentAccountId.value)
-    return
-  accountDeviceSaving.value = true
-  try {
-    const { data } = await api.post('/api/settings/device-randomize', {}, {
-      headers: { 'x-account-id': currentAccountId.value },
-    })
-    if (data?.ok) {
-      accountDevice.value = { ...accountDevice.value, ...data.data.deviceInfo }
-      if (notify)
-        showAlert('已为当前账号生成独立设备信息', 'primary')
-    }
-  }
-  catch (error: any) {
-    if (notify)
-      showAlert(getApiErrorMessage(error, '随机设备信息失败'), 'danger')
-  }
-  finally {
-    accountDeviceSaving.value = false
-  }
-}
-
-async function saveAccountDevice() {
-  if (!currentAccountId.value)
-    return
-  accountDeviceSaving.value = true
-  try {
-    const { data } = await api.post('/api/settings/save', { deviceInfo: accountDevice.value }, {
-      headers: { 'x-account-id': currentAccountId.value },
-    })
-    if (data?.ok)
-      showAlert('当前账号设备信息已保存', 'primary')
-    else
-      showAlert(data?.error || '保存失败', 'danger')
-  }
-  catch (error: any) {
-    showAlert(getApiErrorMessage(error, '保存失败'), 'danger')
-  }
-  finally {
-    accountDeviceSaving.value = false
   }
 }
 
@@ -1912,15 +1639,6 @@ async function loadSystemConfig() {
 }
 
 async function handleSaveLoginSettings() {
-  if (localLoginSettings.value.qqQrLogin
-    && (!localLoginSettings.value.napCatEndpoint.trim() || !localLoginSettings.value.napCatSignature.trim())) {
-    showAlert('开启 QQ 扫码登录前，请配置 NapCat 接口地址和接口签名', 'danger')
-    return
-  }
-  if (localLoginSettings.value.qqCaptureEnabled && !localLoginSettings.value.qqCaptureApiUrl.trim()) {
-    showAlert('开启 QQ 自动抓包登录前，请填写抓包服务地址', 'danger')
-    return
-  }
   loginSettingsSaving.value = true
   try {
     const { data } = await api.post('/api/settings/login-config', localLoginSettings.value)
@@ -2051,9 +1769,6 @@ interface SystemUpdateState {
   canCheck: boolean
   canPull: boolean
   canApply: boolean
-  restartSupported: boolean
-  restartManager: 'systemd' | 'control' | 'none'
-  restartReason: string
   deployBusy: boolean
   lastCheckedAt: number | null
   lastCheckError: string
@@ -2080,11 +1795,8 @@ const updateLoading = ref(false)
 const updateChecking = ref(false)
 const updatePulling = ref(false)
 const updateApplying = ref(false)
-const updateRestarting = ref(false)
-const restartConfirmOpen = ref(false)
 const updateActionError = ref('')
-// 检查/拉取最多依次尝试直连 + 两个镜像，单次超时 25~30s，留出重试与退避的余量。
-const updateRequestConfig = { skipErrorToast: true, timeout: 150_000 }
+const updateRequestConfig = { skipErrorToast: true, timeout: 90_000 }
 let updateViewActive = true
 let updatePollTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -2213,44 +1925,6 @@ async function handleApplySystemUpdate(pullFirst: boolean) {
   }
 }
 
-const restartConfirmMessage = computed(() => {
-  const manager = updateStatus.value?.restartManager === 'systemd' ? 'systemd' : '守护进程'
-  return `确定重启面板服务吗？当前连接会断开，${manager} 会在约 5 秒内自动拉起。正在运行的账号连接会中断，需要重新建立会话。`
-})
-
-function requestRestartService() {
-  if (updateRestarting.value || updateStatus.value?.deployBusy)
-    return
-  restartConfirmOpen.value = true
-}
-
-async function confirmRestartService() {
-  if (updateRestarting.value)
-    return
-  updateRestarting.value = true
-  updateActionError.value = ''
-  try {
-    const { data } = await api.post('/api/system/restart', {}, updateRequestConfig)
-    if (!data?.ok)
-      throw new Error(getApiErrorMessage(data, '重启失败'))
-    restartConfirmOpen.value = false
-    toast.info(data.data?.manager === 'systemd'
-      ? '正在重启，systemd 将在约 5 秒内拉起服务'
-      : '正在重启，守护进程将自动拉起服务')
-    // 重启期间 HTTP 会断开；已有重连监听会刷新状态，这里再兜一次定时拉取。
-    window.setTimeout(() => {
-      void loadUpdateStatus({ silent: true })
-    }, 8000)
-  }
-  catch (e: any) {
-    updateActionError.value = getApiErrorMessage(e, '重启失败')
-    restartConfirmOpen.value = false
-  }
-  finally {
-    updateRestarting.value = false
-  }
-}
-
 /** 标题行的一句话状态，按任务、待更新、本地异常、最新的优先级取一项。 */
 const updateHeadline = computed<{ label: string, tone: 'busy' | 'pending' | 'warn' | 'ok' | 'muted' }>(() => {
   const status = updateStatus.value
@@ -2310,10 +1984,26 @@ onBeforeUnmount(() => {
         <!-- 账号管理 -->
         <div v-if="activeTab === 'account'" class="space-y-4">
           <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <h3 class="text-lg text-gray-900 font-bold dark:text-gray-100">
-              账号管理
-            </h3>
+            <div>
+              <h3 class="text-lg text-gray-900 font-bold dark:text-gray-100">
+                账号管理
+              </h3>
+              <p class="mt-1 text-xs text-gray-500">
+                共 {{ accounts.length }} 个账号，其中微信 {{ wxAccountCount }} 个
+              </p>
+            </div>
             <div class="flex flex-wrap gap-2">
+              <BaseButton
+                variant="primary"
+                size="sm"
+                :loading="refreshWxCredentialsLoading"
+                :disabled="accountsLoading || accounts.length === 0"
+                @click="refreshWxCredentials"
+              >
+                <span class="i-carbon-renew mr-2" />
+                <span class="hidden sm:inline">续期全部微信授权</span>
+                <span class="sm:hidden">授权续期</span>
+              </BaseButton>
               <BaseButton
                 variant="secondary"
                 size="sm"
@@ -2333,6 +2023,67 @@ onBeforeUnmount(() => {
                 <span class="i-carbon-add mr-2" />
                 添加账号
               </BaseButton>
+            </div>
+          </div>
+
+          <!-- Code 过期自动监听：能自动换码的自动补，不能自动补的一键打开补 Code 弹窗 -->
+          <div
+            class="farm-card border rounded-2xl bg-white p-3 shadow-md dark:bg-gray-800 sm:p-4"
+            :class="codeAlerts.length ? '!border-amber-300 dark:!border-amber-700' : 'border-transparent'"
+            role="region"
+            aria-label="Code 自动监听"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="i-carbon-radar text-base text-amber-500" aria-hidden="true" />
+                <strong class="text-sm text-gray-900 dark:text-gray-100">Code 自动监听</strong>
+                <span class="rounded bg-green-50 px-1.5 py-0.5 text-[10px] text-green-600 dark:bg-green-900/30 dark:text-green-400">
+                  已开启 · 每 10 秒检查
+                </span>
+              </div>
+              <span class="text-xs text-gray-500">
+                {{ codeAlerts.length ? `${codeAlerts.length} 个账号需要补 Code` : '所有账号 Code 正常' }}
+              </span>
+            </div>
+            <p class="mt-1.5 text-xs text-gray-500">
+              微信凭证到期前自动换 Code；QQ 掉线时尽力自动重签。补 Code 后账号会自动重新上线，失败时会提示手动补码。
+            </p>
+            <div v-if="codeAlerts.length" class="mt-3 flex flex-col gap-2">
+              <div
+                v-for="item in codeAlerts"
+                :key="item.accountId"
+                class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 dark:bg-amber-900/20"
+              >
+                <div class="min-w-0">
+                  <p class="flex flex-wrap items-center gap-1.5 text-xs text-gray-800 font-medium dark:text-gray-100">
+                    {{ item.name || item.accountId }}
+                    <span class="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+                      {{ codeLevelLabel(item.level) }}
+                    </span>
+                    <span class="text-[10px] text-gray-400">{{ getPlatformLabel(item.platform) }}</span>
+                  </p>
+                  <p class="mt-0.5 break-words text-xs text-gray-500">
+                    {{ item.reason }}
+                    <span v-if="codeFixResults[item.accountId]" :class="codeFixResults[item.accountId]?.ok ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'">
+                      · {{ codeFixResults[item.accountId]?.message }}
+                    </span>
+                  </p>
+                </div>
+                <div class="flex shrink-0 gap-2">
+                  <BaseButton
+                    v-if="item.autoFixable"
+                    variant="secondary"
+                    size="sm"
+                    :loading="codeFixing.has(item.accountId)"
+                    @click="tryAutoFix(item, true)"
+                  >
+                    {{ autoFixDisabled.has(item.accountId) ? '重试自动补' : '自动补 Code' }}
+                  </BaseButton>
+                  <BaseButton variant="primary" size="sm" @click="openRefillCodeModal(item)">
+                    立即补 Code
+                  </BaseButton>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -2398,29 +2149,58 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
                 <div class="flex items-center justify-end gap-2 sm:flex-col sm:items-end">
-                  <span class="flex items-center gap-1 text-xs text-gray-500 sm:hidden">
-                    <div class="h-2 w-2 rounded-full" :class="acc.running ? 'bg-green-500' : 'bg-gray-300'" />
-                    {{ acc.running ? '运行中' : '已停止' }}
-                  </span>
                   <BaseButton
                     variant="secondary"
                     size="sm"
                     class="border rounded-full shadow-sm transition-all duration-500 ease-in-out sm:w-20 active:scale-95"
-                    :class="acc.running ? 'border-red-200 bg-red-50 text-red-600 hover:bg-red-100 focus:ring-red-500 active:border-red-300 dark:border-red-800 dark:bg-red-900/20 dark:text-red-400 dark:hover:bg-red-900/30 dark:focus:ring-red-500 dark:active:border-red-700' : 'border-green-200 bg-green-50 text-green-600 hover:bg-green-100 focus:ring-green-500 active:border-green-300 dark:border-green-800 dark:bg-green-900/20 dark:text-green-400 dark:hover:bg-green-900/30 dark:focus:ring-green-500 dark:active:border-green-700'"
-                    @click="toggleAccount(acc)"
+                    :class="isAccountActive(acc) ? 'border-red-200 bg-red-50 text-red-600 hover:bg-red-100 focus:ring-red-500 active:border-red-300 dark:border-red-800 dark:bg-red-900/20 dark:text-red-400 dark:hover:bg-red-900/30 dark:focus:ring-red-500 dark:active:border-red-700' : 'border-green-200 bg-green-50 text-green-600 hover:bg-green-100 focus:ring-green-500 active:border-green-300 dark:border-green-800 dark:bg-green-900/20 dark:text-green-400 dark:hover:bg-green-900/30 dark:focus:ring-green-500 dark:active:border-green-700'"
+                    :disabled="acc.runtimeState === 'stopping'"
+                    @click.stop="toggleAccount(acc)"
                   >
-                    <span class="mr-1" :class="acc.running ? 'i-carbon-stop-filled' : 'i-carbon-play-filled'" />
-                    {{ acc.running ? '停止' : '启动' }}
+                    <span class="mr-1" :class="isAccountActive(acc) ? 'i-carbon-stop-filled' : 'i-carbon-play-filled'" />
+                    {{ isAccountActive(acc) ? '停止' : '启动' }}
                   </BaseButton>
                 </div>
               </div>
 
+              <div class="mt-3 min-h-5 flex items-center gap-2 text-xs text-gray-600 tabular-nums dark:text-gray-300" role="status">
+                <span v-if="runtimeState(acc).busy" class="i-carbon-circle-dash shrink-0 animate-spin" />
+                <span v-else class="h-2 w-2 shrink-0 rounded-full" :class="runtimeState(acc).color" />
+                <span class="min-w-0 break-words">{{ runtimeState(acc).text }}</span>
+              </div>
+
+              <p v-if="acc.platform === 'wx'" class="mt-3 break-words text-xs tabular-nums" :class="credentialStatus(acc).color">
+                {{ credentialStatus(acc).text }}
+              </p>
+
+              <div v-if="wxPreflightBadge(acc)" class="mt-1.5 flex flex-wrap items-center gap-1.5">
+                <span
+                  class="rounded px-1.5 py-0.5 text-[10px] leading-tight font-medium"
+                  :class="wxPreflightBadge(acc)?.badgeClass"
+                  :title="wxPreflightBadge(acc)?.hint"
+                >
+                  免扫码续期：{{ wxPreflightBadge(acc)?.text }}
+                </span>
+                <span class="hidden text-[10px] text-gray-400 sm:inline">{{ wxPreflightBadge(acc)?.hint }}</span>
+              </div>
+
+              <p
+                v-if="wxPreflightSummary(acc)"
+                class="mt-1.5 break-words text-xs tabular-nums"
+                :class="wxPreflightSummary(acc)?.color"
+                :title="wxPreflightSummary(acc)?.hint"
+              >
+                {{ wxPreflightSummary(acc)?.text }}
+              </p>
+
+              <!-- 微信账号比 QQ 多出凭证状态、免扫码标记与续期统计三块，卡片高度天然不一致。
+                   PC 端（sm 起）用这段弹性占位把剩余高度吃掉，让所有卡片的横线与底部按钮行
+                   落在同一水平线上；手机端单列排布不需要对齐，直接不渲染。 -->
+              <div class="hidden sm:block sm:flex-1" aria-hidden="true" />
+
               <div class="mt-3 flex items-center justify-between border-t border-gray-100 pt-3 sm:mt-4 dark:border-gray-700 sm:pt-4">
-                <div class="hidden items-center gap-2 text-sm text-gray-500 sm:flex">
-                  <span class="flex items-center gap-1">
-                    <div class="h-2 w-2 rounded-full" :class="acc.running ? 'bg-green-500' : 'bg-gray-300'" />
-                    {{ acc.running ? '运行中' : '已停止' }}
-                  </span>
+                <div class="hidden items-center gap-2 text-xs text-gray-500 sm:flex">
+                  <span>{{ acc.name ? '点击卡片切换当前账号' : '' }}</span>
                 </div>
 
                 <div class="flex flex-1 justify-end gap-1 sm:flex-initial sm:gap-2">
@@ -2428,7 +2208,7 @@ onBeforeUnmount(() => {
                     variant="ghost"
                     class="min-h-[36px] min-w-[36px] !p-2"
                     title="设置"
-                    @click="openSettings(acc)"
+                    @click.stop="openSettings(acc)"
                   >
                     <span class="i-carbon-settings" />
                   </BaseButton>
@@ -2436,7 +2216,7 @@ onBeforeUnmount(() => {
                     variant="ghost"
                     class="min-h-[36px] min-w-[36px] !p-2"
                     title="编辑"
-                    @click="openEditModal(acc)"
+                    @click.stop="openEditModal(acc)"
                   >
                     <span class="i-carbon-edit" />
                   </BaseButton>
@@ -2444,7 +2224,7 @@ onBeforeUnmount(() => {
                     variant="ghost"
                     class="min-h-[36px] min-w-[36px] text-red-500 !p-2 dark:text-red-400 hover:text-red-600 dark:hover:text-red-300"
                     title="删除"
-                    @click="handleDelete(acc)"
+                    @click.stop="handleDelete(acc)"
                   >
                     <span class="i-carbon-trash-can" />
                   </BaseButton>
@@ -2453,7 +2233,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <UserPushBinding v-if="!userStore.isAdmin" />
+          <AccountKeepAliveCard @notify="showAlert" />
 
           <AccountModal
             :show="showModal"
@@ -3310,16 +3090,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <ConfirmModal
-      :show="restartConfirmOpen"
-      :loading="updateRestarting"
-      title="重启面板服务"
-      :message="restartConfirmMessage"
-      confirm-text="立即重启"
-      type="danger"
-      @cancel="restartConfirmOpen = false"
-      @confirm="confirmRestartService"
-    />
     <ConfirmModal
       :show="modalVisible"
       :title="modalConfig.title"

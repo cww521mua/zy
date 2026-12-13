@@ -1,9 +1,9 @@
 import type { PushNotification } from '../config/notification-types';
 import { normalizeNotificationTypes } from '../config/notification-types';
 import { readPushChannels } from '../config/push-channels';
-const { sendPushChannels } = require('../services/push');
-const { buildCard } = require('../services/push-card');
+const { sendPushChannels } = require('../services/push');const { buildCard } = require('../services/push-card');
 const { sendToOwnerTargets } = require('../services/daily-report');
+
 
 interface ReloginReminderOptions {
     store: any;
@@ -37,8 +37,7 @@ function createReloginReminderService(options: ReloginReminderOptions) {
         const accountName = String(payload.accountName || '').trim();
         const baseTitle = String(notification.title || '').trim();
         const content = String(notification.content || '').trim();
-        // 旧标题里通常已带账号名，卡片生成器会拆出来，这里不再重复拼接账号名。
-        const title = baseTitle;
+        const title = accountName ? `${baseTitle} ${accountName}` : baseTitle;
         const logLabel = String(payload.logLabel || '事件提醒').trim() || '事件提醒';
         try {
             // type 决定卡片图标和标题（下线 / 商人到访 / 商人购买），缺失时退回通用通知样式。

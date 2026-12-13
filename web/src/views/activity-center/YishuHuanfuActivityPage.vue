@@ -1,474 +1,444 @@
 <script setup lang="ts">
-/**
- * 以薯换福面板：Activity.vue 统一入口下的活动详情页。
- * 样式沿用本项目 Panel 惯例（UnoCSS 原子类 + BaseButton/BaseSelect + 主题渐变头图），
- * 不引入上游的 Naive UI 或独立页面壳。
- */
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import BaseButton from '@/components/ui/BaseButton.vue'
-import BaseInput from '@/components/ui/BaseInput.vue'
-import BaseSelect from '@/components/ui/BaseSelect.vue'
+import { NButton } from 'naive-ui/es/button'
+import { storeToRefs } from 'pinia'
+import { computed, ref, watch } from 'vue'
+import { YishuHuanfuTab } from '@/components/activity/gameplays/yishuhuanfu'
 import { useAccountStore } from '@/stores/account'
-import { useYishuHuanfuStore, type YshfFriendShop } from '@/stores/yishuhuanfu'
-import { useToastStore } from '@/stores/toast'
+import { useActivityCenterStore, type YishuHuanfuFriendShopDto } from '@/stores/activity-center'
+import { useActivityClock } from './useActivityClock'
 
 const emit = defineEmits<{ back: [] }>()
-
 const accountStore = useAccountStore()
-const toast = useToastStore()
-const store = useYishuHuanfuStore()
-const accountId = computed(() => String(accountStore.currentAccount?.id ?? ''))
-const activity = computed(() => store.state)
+const activityStore = useActivityCenterStore()
+const { currentAccountId } = storeToRefs(accountStore)
+const {
+  yishuHuanfu,
+  loading,
+  error,
+  actionError,
+  notice,
+  pendingActions,
+  yishuHuanfuFriendShops,
+  yishuHuanfuFriendShopsLoading,
+  yishuHuanfuFriendScanAt,
+  yishuHuanfuFriendScanNote,
+  yishuHuanfuBlockedShops,
+  yishuHuanfuRecords,
+  yishuHuanfuRecordsLoading,
+  yishuHuanfuRecordsNote,
+} = storeToRefs(activityStore)
+const { remaining } = useActivityClock()
+const remainingText = remaining(computed(() => yishuHuanfu.value?.endTime))
 
-type TabKey = 'shop' | 'store' | 'compare'
-const tab = ref<TabKey>('shop')
-const tabs: { key: TabKey, label: string }[] = [
-  { key: 'shop', label: '红薯小铺' },
-  { key: 'store', label: '兑换商店' },
-  { key: 'compare', label: '好友比价' },
-]
-
-const sellCount = ref('')
-const targetGid = ref('')
-const exchangeCount = ref('1')
-const busy = computed(() => !!store.pending || store.loading || store.loadingCatalog || store.loadingRecords || store.loadingFriends)
-const sweetPotatoCount = computed(() => store.sweetPotatoCount)
-const luckCoin = computed(() => store.luckCoinBalance)
-const price = computed(() => activity.value?.shop.estimatedPrice || activity.value?.shop.price || '0')
-const bonus = computed(() => activity.value?.shop.bonus || '0')
-const canSell = computed(() => !!activity.value?.actions.sell.enabled && sweetPotatoCount.value > 0)
-const canExchange = computed(() => !!activity.value?.actions.exchange.enabled && catalog.value.length > 0)
-const catalog = computed(() => store.catalog)
-const friendOptions = computed(() => [
-  { label: '卖给自己的铺子', value: '' },
-  ...store.friendShops
-    .filter((shop: YshfFriendShop) => !shop.own && shop.canSell !== false && Number(shop.quota) > 0)
-    .map((shop: YshfFriendShop) => ({
-      label: `${shop.name || `铺子 ${shop.gid}`} · 单价 ${shop.totalPrice}`,
-      value: shop.gid,
-    })),
-])
-
-function num(value: unknown) {
-  const n = Number(value || 0)
-  return Number.isFinite(n) ? n : 0
-}
-function fmt(value: string | number | null | undefined) {
-  const n = num(value)
-  return n.toLocaleString('zh-CN')
-}
-function time(value: number | null) {
-  return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'
-}
-function quotaPercent() {
-  const used = num(activity.value?.shop.quotaUsed)
-  const cap = num(activity.value?.shop.quotaCap)
-  return cap > 0 ? Math.min(100, Math.max(0, used / cap * 100)) : 0
-}
-function recordTime(value: string) {
-  const seconds = num(value)
-  return seconds ? new Date(seconds * 1000).toLocaleString('zh-CN', { hour12: false }) : '—'
+const numberFormatter = new Intl.NumberFormat('zh-CN')
+function formatNumber(value: string | number | null | undefined) {
+  const num = Number(value ?? 0)
+  return Number.isFinite(num) ? numberFormatter.format(num) : String(value ?? '0')
 }
 
-async function refresh() {
-  if (!accountId.value || busy.value) return
-  const ok = await store.load(accountId.value, true)
-  if (!ok) toast.error(store.error || '刷新失败')
+// 「剩余：14天10小时」→「14 天 10 小时」，与牧歌初启页头同一写法。
+const headMeta = computed(() => {
+  const raw = String(remainingText.value || '').trim()
+  if (!raw || raw === '活动已结束')
+    return raw
+  return raw.replace(/^剩余[：:]\s*/, '').replace(/(\d+)\s*(天|小时|分钟)/g, '$1 $2 ').trim()
+})
+
+function accountId() {
+  return String(currentAccountId.value || '')
 }
-async function claimSeed() {
-  if (busy.value) return
-  const ok = await store.operate('seed/claim', {}, accountId.value)
-  toast[ok ? 'success' : 'error'](ok ? '红薯种子已领取' : (store.error || '领取失败'))
+async function refreshActivity() {
+  const ok = await activityStore.loadDetails(accountId(), 'yishuhuanfu')
+  // 兑换档位的价格与剩余次数会随当日行情变，刷新时一并重拉 cmd 97，
+  // 否则「已加载过」的旧目录会一直挂在界面上。
+  activityStore.loadYishuHuanfuCatalog(accountId())
+  // 收购记录同样不进快照，页头刷新要一起更新，不能只刷余额和行情。
+  loadRecords(true)
+  return ok
 }
-async function share() {
-  if (busy.value) return
-  const ok = await store.operate('share', {}, accountId.value)
-  toast[ok ? 'success' : 'error'](ok ? '铺子分享完成' : (store.error || '分享失败'))
+
+// 兑换目录（cmd 97）和本人铺子额度（cmd 92）都不在快照里，进页面各拉一次。
+function loadCatalog() {
+  const id = accountId()
+  if (!id || !yishuHuanfu.value || yishuHuanfu.value.catalogLoaded)
+    return
+  activityStore.loadYishuHuanfuCatalog(id)
 }
-async function sell() {
-  if (!canSell.value || busy.value) return
-  // BaseInput 在 type="number" 时通过 NInputNumber 回写的是 number，
-  // 直接 sellCount.value.trim() 会抛 "p.value.trim is not a function"，
-  // 出售请求根本发不出去（表现为「种子种出来了但卖不掉」）。
-  const rawCount = String(sellCount.value ?? '').trim()
-  const count = rawCount === '' ? null : Number(rawCount)
-  if (count !== null && (!Number.isInteger(count) || count <= 0)) {
-    toast.error('出售数量必须是正整数')
+
+function loadShopQuota() {
+  const id = accountId()
+  if (!id || !yishuHuanfu.value || yishuHuanfu.value.shop.quota !== null)
+    return
+  activityStore.loadYishuHuanfuShop(id)
+}
+
+// 账号切换、或详情首次到位时补一次；已有值时不重复请求。
+watch(
+  () => [currentAccountId.value, yishuHuanfu.value?.activityId, yishuHuanfu.value?.catalogLoaded, yishuHuanfu.value?.shop.quota],
+  () => {
+    loadCatalog()
+    loadShopQuota()
+  },
+  { immediate: true },
+)
+
+// 活动详情到位后再拉收购记录，避免账号还没切好就发请求。
+// 换账号或重新进入页面都必须真拉一次：记录按账号隔离，store 在换号时已清空，
+// 这里再用 force 跳过「已加载」守卫，否则会沿用上一个账号的列表。
+let recordsAccountId = ''
+watch(
+  () => [currentAccountId.value, yishuHuanfu.value?.activityId],
+  () => {
+    const id = accountId()
+    if (!id)
+      return
+    const switched = id !== recordsAccountId
+    recordsAccountId = id
+    loadRecords(switched)
+  },
+  { immediate: true },
+)
+
+// 手动指定 GID 卖薯：蜜薯不只能卖给好友，陌生人（只要开着铺子）也收。
+// 行情单独用 cmd 92 查一次，界面按查到的单价与剩余额度预估，成交仍由后端校验后落地。
+const manualQuote = ref<YishuHuanfuFriendShopDto | null>(null)
+const manualQuoteLoading = ref(false)
+const manualQuoteNote = ref('')
+// 回执属于哪个 GID：手改输入框后旧提示必须消失，否则会把上一个号码的单价/额度当成本次的。
+const manualQuoteGid = ref('')
+
+// 换账号必须清掉：上一个账号查的 GID 行情留着会误导「单价 / 额度」。
+watch(currentAccountId, () => {
+  manualQuote.value = null
+  manualQuoteNote.value = ''
+  manualQuoteGid.value = ''
+})
+
+async function onQueryShop(gid: string) {
+  const id = accountId()
+  const target = String(gid || '').trim()
+  if (!id)
+    return
+  if (!target) {
+    manualQuote.value = null
+    manualQuoteNote.value = '先填写对方 GID'
     return
   }
-  const payload: Record<string, unknown> = {}
-  if (targetGid.value) payload.friendGid = targetGid.value
-  if (count !== null) payload.count = count
-  const ok = await store.operate('sell', payload, accountId.value)
-  toast[ok ? 'success' : 'error'](ok ? '蜜薯已出售' : (store.error || '出售失败'))
-  if (ok) sellCount.value = ''
-}
-async function exchange(index: number) {
-  if (!canExchange.value || busy.value) return
-  const count = Number(exchangeCount.value)
-  if (!Number.isInteger(count) || count <= 0) {
-    toast.error('兑换数量必须是正整数')
-    return
+  manualQuoteLoading.value = true
+  manualQuoteNote.value = ''
+  manualQuoteGid.value = target
+  try {
+    const quote = await activityStore.queryYishuHuanfuShopQuote(id, target)
+    manualQuote.value = quote
+    if (!quote)
+      manualQuoteNote.value = '没查到这个 GID 的铺子，确认号码是否正确'
+    else if (quote.canSell === false)
+      manualQuoteNote.value = '这家铺子当前不收蜜薯'
+    else
+      manualQuoteNote.value = `今日收购价 ${formatNumber(quote.totalPrice)} 福气币 / 个，剩余额度 ${formatNumber(quote.quota)} 个`
   }
-  const ok = await store.operate('exchange', { index, count }, accountId.value)
-  toast[ok ? 'success' : 'error'](ok ? '兑换成功' : (store.error || '兑换失败'))
-}
-async function claimCommission() {
-  if (busy.value) return
-  const ok = await store.operate('commission/claim', {}, accountId.value)
-  toast[ok ? 'success' : 'error'](ok ? '提成已领取' : (store.error || '领取失败'))
-}
-async function scan(force = false) {
-  if (!accountId.value || busy.value) return
-  const ok = await store.scanFriendShops(accountId.value, force)
-  if (!ok) toast.error(store.notes.friends || '好友比价失败')
+  catch (e: any) {
+    manualQuote.value = null
+    manualQuoteNote.value = String(e?.message || '查询失败，稍后再试')
+  }
+  finally {
+    manualQuoteLoading.value = false
+  }
 }
 
-watch(accountId, (id) => {
-  if (id) void store.load(id)
-  else store.clear()
-}, { immediate: true })
+async function onSell(payload: { friendGid: string, count: number | null }) {  const id = accountId()
+  if (!id)
+    return
+  const ok = await activityStore.sellYishuHuanfuSweetPotato(id, payload.friendGid, payload.count)
+  // 卖完额度和比价都会变，顺手刷一遍；失败时也刷，避免额度显示落后。
+  if (ok)
+    activityStore.loadYishuHuanfuShop(id)
+  if (ok && payload.friendGid)
+    activityStore.scanYishuHuanfuFriendShops(id, true)
+  // 手动指定 GID 卖出后，这家铺子的剩余额度已经变了，重新查一次才不会再被提示「超出额度」。
+  if (ok && payload.friendGid && manualQuote.value?.gid === payload.friendGid)
+    await onQueryShop(payload.friendGid)
+}
 
-let timer: ReturnType<typeof setInterval> | null = null
-/**
- * 后台轮询：冷却期内直接跳过。
- * 原来每 60s 无条件 load 一次，超时后又叠加新的请求，形成「越刷越慢」的雪球。
- */
-function poll() {
-  if (document.visibilityState !== 'visible' || !accountId.value) return
-  if (store.inCooldown()) return
-  void store.load(accountId.value, false, true)
+// 收购记录（cmd 95）不进快照，进页面拉一次；领完提成、卖完薯都重新拉，保持列表最新。
+// 「是否已加载过」的判断交给 store（按账号记账），这里不再用列表长度当守卫——
+// 那会把上一个账号残留的记录当成「已加载」，切号后一直显示别人的数据。
+function loadRecords(force = false) {
+  const id = accountId()
+  if (!id)
+    return
+  activityStore.loadYishuHuanfuRecords(id, force)
 }
-function visibilityChanged() {
-  poll()
+
+async function onClaimCommission() {
+  const id = accountId()
+  if (!id)
+    return
+  const ok = await activityStore.claimYishuHuanfuCommission(id)
+  if (ok)
+    loadRecords(true)
 }
-onMounted(() => {
-  document.addEventListener('visibilitychange', visibilityChanged)
-  timer = setInterval(poll, 60_000)
-})
-onUnmounted(() => {
-  document.removeEventListener('visibilitychange', visibilityChanged)
-  if (timer) clearInterval(timer)
-})
+
+// 导入好友当天的分享标识后，重新查一次该铺子行情：这次会带上标识，
+// 「未分享·只能看价」的提示会随之消失，按钮才真正可用。
+// 把某家铺子移出比价列表：只删本地标识存档，不动对方的铺子。
+// 面板账号下次分享会重新落盘，所以这是「这次不想看它」，不是永久屏蔽。
+async function onForgetShop(gid: string) {
+  const id = accountId()
+  if (!id)
+    return
+  await activityStore.forgetYishuHuanfuShareKey(id, gid)
+  // 如果当前售卖目标就是这家，清掉行情回执，避免还挂着已删除铺子的单价。
+  if (manualQuoteGid.value === gid) {
+    manualQuote.value = null
+    manualQuoteNote.value = ''
+    manualQuoteGid.value = ''
+  }
+}
+
+async function onImportShareKey(gid: string, shareKey: string) {
+  const id = accountId()
+  if (!id)
+    return
+  const ok = await activityStore.importYishuHuanfuShareKey(id, gid, shareKey)
+  if (ok) {
+    manualQuoteGid.value = ''
+    await onQueryShop(gid)
+  }
+}
 </script>
 
 <template>
-  <section class="space-y-4">
-    <div class="overflow-hidden rounded-xl from-amber-500 via-orange-500 to-rose-400 bg-gradient-to-br p-6 text-white shadow-sm">
-      <div class="flex items-start justify-between gap-4">
-        <div class="flex items-center gap-3">
-          <button class="rounded-lg bg-white/20 px-3 py-2 text-sm transition hover:bg-white/30" @click="emit('back')">
-            <span class="i-carbon-arrow-left" />返回
-          </button>
-          <div>
-            <p class="text-sm text-white/75">
-              QQ 农场限时活动
-            </p>
-            <h1 class="mt-1 text-2xl font-semibold sm:text-3xl">
-              {{ activity?.name || '以薯换福' }}
-            </h1>
-            <p class="mt-1 text-xs text-white/80 sm:text-sm">
-              {{ time(activity?.startTime ?? null) }} — {{ time(activity?.endTime ?? null) }}
-            </p>
-          </div>
-        </div>
-        <BaseButton variant="secondary" size="sm" :loading="store.loading" :disabled="store.cooldownLeft > 0" @click="refresh">
-          {{ store.cooldownLeft > 0 ? `冷却 ${store.cooldownLeft}s` : '刷新' }}
-        </BaseButton>
-      </div>
-      <div class="grid grid-cols-2 mt-6 gap-3 text-center sm:grid-cols-4">
-        <div class="rounded-lg bg-white/15 p-3">
-          <div class="text-xs text-white/70">
-            今日收购价
-          </div>
-          <div class="mt-1 text-xl font-semibold">
-            {{ fmt(price) }}
-          </div>
-          <div class="text-xs text-white/70">
-            基础 {{ fmt(activity?.shop.price) }} + 暴击 {{ fmt(bonus) }}
-          </div>
-        </div>
-        <div class="rounded-lg bg-white/15 p-3">
-          <div class="text-xs text-white/70">
-            福气币
-          </div>
-          <div class="mt-1 text-xl font-semibold">
-            {{ activity?.luckCoin.balanceKnown ? fmt(luckCoin) : '—' }}
-          </div>
-          <div v-if="activity?.balanceError" class="text-xs text-red-100" :title="activity.balanceError">
-            读取失败
-          </div>
-        </div>
-        <div class="rounded-lg bg-white/15 p-3">
-          <div class="text-xs text-white/70">
-            红薯种子
-          </div>
-          <div class="mt-1 text-xl font-semibold">
-            {{ activity?.seed.balanceKnown ? fmt(activity?.seed.balance) : '—' }}
-          </div>
-          <div v-if="activity?.balanceError" class="text-xs text-red-100" :title="activity.balanceError">
-            读取失败
-          </div>
-        </div>
-        <div class="rounded-lg bg-white/15 p-3">
-          <div class="text-xs text-white/70">
-            背包蜜薯
-          </div>
-          <div class="mt-1 text-xl font-semibold">
-            {{ activity?.sweetPotato.balanceKnown ? fmt(sweetPotatoCount) : '—' }}
-          </div>
-          <div v-if="!activity?.actions.sell.enabled" class="text-xs text-white/70">
-            暂不可出售
-          </div>
-        </div>
-        <div class="rounded-lg bg-white/15 p-3">
-          <div class="text-xs text-white/70">
-            可领提成
-          </div>
-          <div class="mt-1 text-xl font-semibold">
-            {{ fmt(activity?.commission.pending) }}
-          </div>
-          <BaseButton v-if="activity?.commission.claimable" variant="secondary" size="sm" class="mt-1" :loading="store.pending === 'commission/claim'" @click="claimCommission">
-            领取
-          </BaseButton>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="store.cooldownLeft > 0" class="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-700 shadow-sm dark:bg-amber-900/25 dark:text-amber-300">
-      <span class="i-carbon-time mr-1 inline-block align-middle" />
-      游戏网关繁忙，已进入冷却，{{ store.cooldownLeft }} 秒后可再次操作。
-    </div>
-    <div v-if="store.error && activity" class="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-600 shadow-sm dark:bg-red-900/25 dark:text-red-300">
-      {{ store.error }}
-    </div>
-
-    <div v-if="!accountId" class="rounded-xl bg-white p-10 text-center text-sm text-gray-500 shadow-sm dark:bg-gray-800">
-      请先选择账号，再查看活动数据。
-    </div>
-    <div v-else-if="store.loading && !activity" class="rounded-xl bg-white p-10 text-center text-sm text-gray-500 shadow-sm dark:bg-gray-800">
-      正在读取活动状态…
-    </div>
-    <div v-else-if="store.error && !activity" class="rounded-xl bg-white p-10 text-center text-sm text-red-500 shadow-sm dark:bg-gray-800">
-      {{ store.error }}
-    </div>
-    <template v-else-if="activity">
-      <div v-if="activity.balanceStale" class="rounded-lg bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-        背包余额暂时读不到，展示的是上次成功读取的数值，请勿据此重复提交。
-      </div>
-
-      <div class="flex gap-2 rounded-xl bg-white p-1.5 shadow-sm dark:bg-gray-800">
-        <button
-          v-for="item in tabs" :key="item.key"
-          class="flex-1 rounded-lg px-3 py-2 text-sm transition"
-          :class="tab === item.key ? 'bg-[var(--theme-primary)] text-white' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700'"
-          @click="tab = item.key"
+  <section class="yshf-view">
+    <!-- 页头与牧歌初启一致：直接铺在内容区上，不套活动外框。 -->
+    <header class="yshf-view__head">
+      <div class="yshf-view__lead">
+        <NButton quaternary circle title="返回活动列表" aria-label="返回活动列表" @click="emit('back')">
+          <template #icon>
+            <span class="i-carbon-arrow-left" />
+          </template>
+        </NButton>
+        <!-- 与活动列表卡片共用同一张图标，避免两处图形不一样。 -->
+        <img
+          src="/activity-assets/yishuhuanfu/icon.png"
+          alt=""
+          width="32"
+          height="32"
+          class="yshf-view__icon"
         >
-          {{ item.label }}
+        <div class="yshf-view__text">
+          <h1>{{ yishuHuanfu?.name || '以薯换福' }}</h1>
+          <p v-if="headMeta">
+            <span class="i-carbon-time" aria-hidden="true" />{{ headMeta }}
+          </p>
+        </div>
+      </div>
+      <div class="yshf-view__actions">
+        <div class="yshf-view__balance" title="福气币">
+          <img v-if="yishuHuanfu?.luckCoin.image" :src="yishuHuanfu.luckCoin.image" alt="">
+          <b>{{ yishuHuanfu?.luckCoinBalanceKnown ? formatNumber(yishuHuanfu.luckCoinBalance || '0') : '--' }}</b>
+        </div>
+        <NButton quaternary circle :loading="loading" title="刷新活动数据" aria-label="刷新活动数据" @click="refreshActivity">
+          <template #icon>
+            <span class="i-carbon-renew" />
+          </template>
+        </NButton>
+      </div>
+    </header>
+
+    <div v-if="!currentAccountId" class="yshf-view__state">
+      <strong>请先选择账号</strong><span>活动数据按当前账号加载</span>
+    </div>
+    <div v-else-if="loading && !yishuHuanfu" class="yshf-view__state">
+      <span class="yshf-view__spinner" /><strong>正在加载以薯换福</strong>
+    </div>
+    <template v-else>
+      <div
+        v-if="error || actionError || notice"
+        class="yshf-view__message"
+        :class="{ success: notice && !error && !actionError }"
+        role="status"
+      >
+        <span>{{ actionError || error || notice }}</span>
+        <button v-if="error" type="button" :disabled="loading" @click="refreshActivity">
+          重试
         </button>
       </div>
-
-      <!-- 红薯小铺 -->
-      <div v-if="tab === 'shop'" class="space-y-4">
-        <section class="rounded-xl bg-white p-5 shadow-sm dark:bg-gray-800">
-          <h2 class="text-base font-semibold">
-            今日小铺
-          </h2>
-          <div class="mt-4 grid gap-4 sm:grid-cols-2">
-            <div class="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
-              <p class="text-xs text-gray-500">
-                今日蜜薯收购价
-              </p>
-              <p class="mt-1 text-2xl font-semibold text-orange-600 dark:text-orange-400">
-                {{ fmt(price) }}
-              </p>
-              <p class="mt-1 text-xs text-gray-500">
-                基础 {{ fmt(activity.shop.price) }} + 分享暴击 {{ fmt(bonus) }}
-              </p>
-            </div>
-            <div class="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
-              <p class="text-xs text-gray-500">
-                小铺今日接收额度
-              </p>
-              <div class="mt-2 h-3 overflow-hidden rounded-full bg-orange-100 dark:bg-orange-950">
-                <div class="h-full rounded-full bg-orange-500" :style="{ width: `${quotaPercent()}%` }" />
-              </div>
-              <p class="mt-2 text-xs text-gray-500">
-                已收 {{ fmt(activity.shop.quotaUsed) }} / {{ fmt(activity.shop.quotaCap) }}
-                <span v-if="activity.shop.quota !== null"> · 还可收 {{ fmt(activity.shop.quota) }}</span>
-              </p>
-            </div>
-          </div>
-          <div class="mt-4 flex flex-wrap gap-2">
-            <BaseButton variant="primary" size="sm" :disabled="activity.daily.seedClaimed || !activity.actions.claimSeed.enabled" :loading="store.pending === 'seed/claim'" @click="claimSeed">
-              {{ activity.daily.seedClaimed ? '今日种子已领' : '领取红薯种子' }}
-            </BaseButton>
-            <BaseButton variant="secondary" size="sm" :disabled="activity.daily.shared || !activity.actions.share.enabled" :loading="store.pending === 'share'" @click="share">
-              {{ activity.daily.shared ? '今日已分享' : '分享铺子拿暴击' }}
-            </BaseButton>
-          </div>
-        </section>
-
-        <section class="rounded-xl bg-white p-5 shadow-sm dark:bg-gray-800">
-          <h2 class="text-base font-semibold">
-            出售蜜薯
-          </h2>
-          <p class="mt-1 text-xs text-gray-500">
-            不填数量默认卖出背包全部；卖给好友会占用对方今日额度，自家铺子不限额。
-          </p>
-          <div class="mt-4 grid gap-3 sm:grid-cols-3">
-            <BaseSelect v-model="targetGid" label="收购铺子" :options="friendOptions" placeholder="卖给自己的铺子" />
-            <BaseInput v-model="sellCount" label="出售数量" placeholder="留空为全部" type="number" min="1" />
-            <div class="flex items-end">
-              <BaseButton variant="primary" :disabled="!canSell" :loading="store.pending === 'sell'" block @click="sell">
-                卖出蜜薯
-              </BaseButton>
-            </div>
-          </div>
-          <p v-if="activity.actions.sell.reason" class="mt-2 text-xs text-gray-500">
-            {{ activity.actions.sell.reason }}
-          </p>
-        </section>
-
-        <section class="rounded-xl bg-white p-5 shadow-sm dark:bg-gray-800">
-          <div class="flex items-center justify-between">
-            <h2 class="text-base font-semibold">
-              小铺收购记录
-            </h2>
-            <BaseButton variant="text" size="sm" :loading="store.loadingRecords" @click="store.loadRecords(accountId, true)">
-              刷新记录
-            </BaseButton>
-          </div>
-          <div v-if="!store.recordsList.length" class="mt-4 rounded-lg bg-gray-50 p-6 text-center text-sm text-gray-500 dark:bg-gray-900">
-            暂无收购记录，好友把蜜薯卖进你的铺子后会产生提成。
-          </div>
-          <div v-else class="mt-4 overflow-x-auto">
-            <table class="w-full text-left text-sm">
-              <thead class="text-xs text-gray-500">
-                <tr><th class="py-2">时间</th><th>好友</th><th>数量</th><th>成交额</th><th>我的提成</th></tr>
-              </thead>
-              <tbody>
-                <tr v-for="(row, index) in store.recordsList" :key="`${row.timestamp}-${row.gid}-${index}`" class="border-t border-gray-100 dark:border-gray-700">
-                  <td class="py-2 text-xs">{{ recordTime(row.timestamp) }}</td>
-                  <td>{{ row.name || `GID ${row.gid}` }}</td>
-                  <td>{{ fmt(row.count) }}</td>
-                  <td>{{ fmt(row.total) }}</td>
-                  <td class="font-medium text-orange-600 dark:text-orange-400">+{{ fmt(row.commission) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p v-if="store.notes.records" class="mt-2 text-xs text-gray-500">{{ store.notes.records }}</p>
-        </section>
-      </div>
-
-      <!-- 兑换商店 -->
-      <section v-else-if="tab === 'store'" class="rounded-xl bg-white p-5 shadow-sm dark:bg-gray-800">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="text-base font-semibold">
-              福气兑换
-            </h2>
-            <p class="mt-1 text-xs text-gray-500">
-              当前福气币 {{ activity.luckCoin.balanceKnown ? fmt(luckCoin) : '—' }}
-            </p>
-          </div>
-          <div class="flex items-center gap-2">
-            <span class="text-xs text-gray-500">数量</span>
-            <BaseInput v-model="exchangeCount" type="number" min="1" class="w-20" />
-          </div>
-        </div>
-        <div v-if="!catalog.length" class="mt-4 rounded-lg bg-gray-50 p-8 text-center text-sm text-gray-500 dark:bg-gray-900">
-          {{ store.loadingCatalog ? '正在读取兑换目录…' : (store.notes.catalog || '兑换目录暂不可用') }}
-        </div>
-        <div v-else class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <div v-for="entry in catalog" :key="entry.index" class="flex flex-col rounded-lg border border-gray-200 p-4 dark:border-gray-700">
-            <div class="text-sm font-medium">
-              {{ entry.name || `第 ${entry.index} 档` }}
-            </div>
-            <div class="mt-2 text-xs text-gray-500">
-              {{ fmt(entry.price) }} 福气币 · 限 {{ fmt(entry.limit) }} 份
-            </div>
-            <div class="mt-1 flex-1 text-xs" :class="entry.exchangeable ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-400'">
-              {{ entry.exchangeable ? '可兑换' : '暂不可兑' }}
-            </div>
-            <BaseButton
-              variant="primary" size="sm" class="mt-3"
-              :disabled="!canExchange || !entry.exchangeable || luckCoin < num(entry.price)"
-              :loading="store.pending === 'exchange'"
-              @click="exchange(entry.index)"
-            >
-              兑换
-            </BaseButton>
-          </div>
-        </div>
-        <p v-if="activity.actions.exchange.reason" class="mt-3 text-xs text-gray-500">
-          {{ activity.actions.exchange.reason }}
-        </p>
-      </section>
-
-      <!-- 好友比价 -->
-      <section v-else class="space-y-4">
-        <div class="rounded-xl bg-white p-5 shadow-sm dark:bg-gray-800">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 class="text-base font-semibold">
-                好友铺子比价
-              </h2>
-              <p class="mt-1 text-xs text-gray-500">
-                按今日收购价从高到低排列，只查询不成交。
-              </p>
-            </div>
-            <BaseButton variant="primary" size="sm" :loading="store.loadingFriends" @click="scan(true)">
-              {{ store.friendScanAt ? '重新比价' : '开始比价' }}
-            </BaseButton>
-          </div>
-          <p v-if="store.notes.friends" class="mt-2 text-xs text-gray-500">{{ store.notes.friends }}</p>
-        </div>
-        <div v-if="!store.friendShops.length" class="rounded-xl bg-white p-10 text-center text-sm text-gray-500 shadow-sm dark:bg-gray-800">
-          还没有好友铺子行情，点「开始比价」查询。
-        </div>
-        <div v-else class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <div
-            v-for="shop in store.friendShops" :key="shop.gid"
-            class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800"
-            :class="shop.own ? 'ring-1 ring-orange-300 dark:ring-orange-700' : ''"
-          >
-            <div class="flex items-center justify-between">
-              <div class="text-sm font-medium">
-                {{ shop.name || `GID ${shop.gid}` }}
-                <span v-if="shop.own" class="ml-1 text-xs text-orange-500">自家</span>
-              </div>
-              <span class="text-xs text-gray-500">Lv.{{ fmt(shop.level) }}</span>
-            </div>
-            <div class="mt-3 text-2xl font-semibold text-orange-600 dark:text-orange-400">
-              {{ fmt(shop.totalPrice) }}
-            </div>
-            <div class="mt-1 text-xs text-gray-500">
-              基础 {{ fmt(shop.price) }} + 暴击 {{ fmt(shop.bonus) }}
-            </div>
-            <div class="mt-3 text-xs" :class="shop.canSell === false ? 'text-red-500' : 'text-gray-500'">
-              {{ shop.unlimited ? '还可收 不限' : shop.canSell === false ? '当前不收薯' : `还可收 ${fmt(shop.quota)} / ${fmt(shop.quotaCap)}` }}
-            </div>
-            <BaseButton
-              variant="secondary" size="sm" class="mt-3" block
-              :disabled="!targetGid || shop.canSell === false || (!shop.unlimited && num(shop.quota) <= 0)"
-              @click="targetGid = shop.gid; tab = 'shop'"
-            >
-              选它出售
-            </BaseButton>
-          </div>
-        </div>
-      </section>
-
-      <section v-if="activity.rules.length" class="rounded-xl bg-white p-5 shadow-sm dark:bg-gray-800">
-        <h2 class="text-base font-semibold">
-          活动规则
-        </h2>
-        <ul class="mt-3 space-y-1 text-xs text-gray-600 dark:text-gray-300">
-          <li v-for="(rule, index) in activity.rules" :key="index">· {{ rule }}</li>
-        </ul>
-      </section>
+      <YishuHuanfuTab
+        :activity="yishuHuanfu"
+        :pending-seed="pendingActions.claimYishuHuanfuSeed"
+        :pending-sell="pendingActions.sellYishuHuanfuSweetPotato"
+        :pending-share="pendingActions.shareYishuHuanfuShop"
+        :pending-exchange="pendingActions.exchangeYishuHuanfuGoods"
+        :pending-quote="pendingActions.refreshYishuHuanfuQuote"
+        :pending-commission="pendingActions.claimYishuHuanfuCommission"
+        :pending-import-key="pendingActions.importYishuHuanfuShareKey"
+        :pending-forget-shop="pendingActions.forgetYishuHuanfuShareKey"
+        :friend-shops="yishuHuanfuFriendShops"
+        :friend-shops-loading="yishuHuanfuFriendShopsLoading"
+        :friend-scan-at="yishuHuanfuFriendScanAt"
+        :friend-scan-note="yishuHuanfuFriendScanNote"
+        :blocked-shops="yishuHuanfuBlockedShops"
+        :records="yishuHuanfuRecords"
+        :records-loading="yishuHuanfuRecordsLoading"
+        :records-note="yishuHuanfuRecordsNote"
+        :target-quote="manualQuote"
+        :target-quote-loading="manualQuoteLoading"
+        :target-quote-note="manualQuoteNote"
+        :target-quote-gid="manualQuoteGid"
+        @claim-seed="activityStore.claimYishuHuanfuSeeds(accountId())"
+        @sell="onSell"
+        @query-shop="onQueryShop"
+        @share="activityStore.shareYishuHuanfuShop(accountId())"
+        @exchange="(index, count) => activityStore.exchangeYishuHuanfuGoods(accountId(), index, count)"
+        @scan-friends="(force) => activityStore.scanYishuHuanfuFriendShops(accountId(), force)"
+        @refresh-shop="loadShopQuota"
+        @refresh-quote="activityStore.refreshYishuHuanfuQuote(accountId())"
+        @claim-commission="onClaimCommission"
+        @load-records="activityStore.loadYishuHuanfuRecords(accountId(), true)"
+        @import-share-key="(gid, text) => onImportShareKey(gid, text)"
+        @forget-shop="onForgetShop"
+      />
     </template>
   </section>
 </template>
+
+<style scoped>
+/* 页面直接铺在内容区上，与牧歌初启、游戏商城同一种结构：无外框、无阴影。 */
+.yshf-view {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 24px;
+}
+
+.yshf-view__head {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 16px;
+}
+
+.yshf-view__lead {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.yshf-view__icon {
+  flex: none;
+  object-fit: contain;
+}
+
+.yshf-view__text {
+  min-width: 0;
+}
+
+.yshf-view h1 {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ui-ink);
+  font-size: 22px;
+  font-weight: var(--fw-700);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yshf-view__text p {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 2px 0 0;
+  color: var(--ui-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.yshf-view__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.yshf-view__balance {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 12px 0 5px;
+  border-radius: 999px;
+  color: var(--ui-warning, #b07a32);
+  background: var(--ui-warning-soft, #fbf2e3);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.yshf-view__balance img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.yshf-view__state {
+  min-height: 240px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--ui-muted);
+}
+
+.yshf-view__state strong {
+  color: var(--ui-ink);
+  font-size: 16px;
+}
+
+.yshf-view__spinner {
+  width: 36px;
+  height: 36px;
+  border: 3px solid rgba(67, 141, 99, 0.18);
+  border-top-color: var(--ui-primary);
+  border-radius: 50%;
+  animation: yshf-spin 0.85s linear infinite;
+}
+
+.yshf-view__message {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--ui-danger) 20%, transparent);
+  border-radius: 10px;
+  color: var(--ui-danger);
+  background: color-mix(in srgb, var(--ui-danger-soft) 94%, transparent);
+  font-size: 11px;
+}
+
+.yshf-view__message.success {
+  border-color: color-mix(in srgb, var(--ui-primary) 20%, transparent);
+  color: var(--ui-primary);
+  background: color-mix(in srgb, var(--ui-primary-soft) 94%, transparent);
+}
+
+.yshf-view__message button {
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid currentcolor;
+  border-radius: 8px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+@keyframes yshf-spin {
+  to { transform: rotate(360deg); }
+}
+</style>

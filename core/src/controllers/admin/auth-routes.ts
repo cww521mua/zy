@@ -19,16 +19,14 @@ const {
     createAuthRequired,
     createAdminRequired,
     getAccId,
-    getAuth,
     handleApiError,
-} = require('./middleware');
+    getAuth,} = require('./middleware');
 
 const adminLogger = createModuleLogger('admin');
 
 function mountAuthRoutes(app: Application, ctx: AdminContext): void {
     const authRequired = createAuthRequired(ctx);
 
-    // 统一登录入口：先匹配内置管理员用户名，其余走普通用户校验。
     app.post('/api/login', (req: Request, res: Response) => {
         const { username, password } = req.body || {};
         if (!username || !password) {
@@ -134,16 +132,12 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
             return res.status(401).json({
                 ok: false,
                 error: result.message,
-                errorType: result.errorType,
+                errorType: result.error,
                 remainingMs: result.remainingMs,
             });
         }
-        const token = userStore.createSession({
-            userId: result.user.id,
-            username: result.user.username,
-            role: 'user',
-            ip: clientIp,
-        }).token;
+
+        const token = issueToken();
         ctx.tokens.add(token);
         adminLogger.info('用户登录成功', { username: result.user.username, ip: clientIp });
         loginAudit.recordLoginAudit({
@@ -158,10 +152,9 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
             ok: true,
             data: {
                 token,
-                role: 'user',
-                user: result.user,
-                expiresAt: result.user.expiresAt,
-                mustChangePassword: result.user.mustChangePassword === true,
+                role: 'admin',
+                user: { username: result.username },
+                mustChangePassword: result.mustChangePassword === true,
             },
         });
     });
@@ -171,37 +164,12 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
         if (!oldPassword || !newPassword) {
             return res.status(400).json({ ok: false, error: '请提供原密码和新密码' });
         }
-        const auth = getAuth(req);
-        if (!auth) return res.status(401).json({ ok: false, error: 'Unauthorized' });
-
-        if (auth.role === 'admin') {
-            const result = adminStore.changePassword(String(oldPassword), String(newPassword));
-            if (result.ok) {
-                userStore.revokeRoleSessions('admin');
-                ctx.tokens.clear();
-                ctx.io?.disconnectSockets(true);
-            }
-            return res.json(result);
+        const result = adminStore.changePassword(String(oldPassword), String(newPassword));
+        if (result.ok) {
+            ctx.tokens.clear();
+            ctx.io?.disconnectSockets(true);
         }
-
-        const result = userStore.changeUserPassword(auth.userId, String(oldPassword), String(newPassword));
-        if (!result.ok) return res.json(result);
-        // 改密后作废该用户全部旧 token，签发新 token 返回给前端替换。
-        userStore.revokeUserSessions(auth.userId);
-        // PersistentTokenSet 不支持遍历，只有内存 Set 才需要按 user-store 清理失效 token
-        if (ctx.tokens instanceof Set) {
-            for (const token of Array.from(ctx.tokens as Set<string>)) {
-                if (!userStore.getSession(token)) ctx.tokens.delete(token);
-            }
-        }
-        const token = userStore.createSession({
-            userId: auth.userId,
-            username: auth.username,
-            role: 'user',
-            ip: getClientIp(req),
-        }).token;
-        ctx.tokens.add(token);
-        return res.json({ ok: true, message: '密码修改成功', token });
+        return res.json(result);
     });
 
     app.use('/api', (req: Request, res: Response, next: any) => {
@@ -361,23 +329,8 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
         res.json({ ok: true, clientVersion, wxClientVersion, botVersion: version, serviceSummary: await getServiceSummary() });
     });
 
-    app.get('/api/auth/validate', (req: Request, res: Response) => {
-        const auth = getAuth(req);
-        let expiresAt = auth?.expiresAt || 0;
-        // 会话有效期最长 7 天，这里向前端展示账号真实到期时间。
-        if (auth && auth.role === 'user') {
-            const user = userStore.findById(auth.userId);
-            if (user) expiresAt = Number(user.expiresAt) || 0;
-        }
-        res.json({
-            ok: true,
-            data: {
-                valid: !!auth,
-                role: auth?.role || '',
-                username: auth?.username || '',
-                expiresAt,
-            },
-        });
+    app.get('/api/auth/validate', (_req: Request, res: Response) => {
+        res.json({ ok: true, data: { valid: true } });
     });
 
     app.get('/api/scheduler', async (req: Request, res: Response) => {
@@ -424,15 +377,8 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
         res.json({ ok: true });
     });
 
-    app.get('/api/user/me', (req: Request, res: Response) => {
-        const auth = getAuth(req);
-        if (!auth) return res.status(401).json({ ok: false, error: 'Unauthorized' });
-        if (auth.role === 'admin') {
-            return res.json({ ok: true, data: { ...adminStore.getAdminInfo(), expiresAt: 0 } });
-        }
-        const user = userStore.findById(auth.userId);
-        if (!user) return res.status(401).json({ ok: false, error: '用户不存在' });
-        return res.json({ ok: true, data: userStore.publicUser(user) });
+    app.get('/api/user/me', (_req: Request, res: Response) => {
+        res.json({ ok: true, data: adminStore.getAdminInfo() });
     });
 }
 
