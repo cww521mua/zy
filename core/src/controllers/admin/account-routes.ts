@@ -27,7 +27,8 @@ const {
     resolveAccId,
     getAuth,
     isAdmin,
-    adminRequired,} = require('./middleware');
+    createAdminRequired,
+} = require('./middleware');
 
 /** 账号列表对外投影：只下发「能否免扫码续期」的判定结果与续期账本，不下发凭证明文。 */
 function toPublicAccountsPayload(data: any, canPreflight: (a: any) => boolean, stats: Record<string, any>, canRecover: (a: any) => boolean): any {
@@ -69,6 +70,8 @@ function buildProviderCodeHealth(ctx: AdminContext): any {
 }
 
 function mountAccountRoutes(app: Application, ctx: AdminContext): void {
+    const adminRequired = createAdminRequired();
+
 
     // API: 账号管理
     app.get('/api/accounts', (req: Request, res: Response) => {
