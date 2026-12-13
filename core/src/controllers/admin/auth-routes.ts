@@ -137,7 +137,13 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
             });
         }
 
-        const token = issueToken();
+        const session = userStore.createSession({
+            userId: result.user.id,
+            username: result.user.username,
+            role: 'user',
+            ip: clientIp,
+        });
+        const token = session.token;
         ctx.tokens.add(token);
         adminLogger.info('用户登录成功', { username: result.user.username, ip: clientIp });
         loginAudit.recordLoginAudit({
@@ -377,8 +383,37 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
         res.json({ ok: true });
     });
 
-    app.get('/api/user/me', (_req: Request, res: Response) => {
-        res.json({ ok: true, data: adminStore.getAdminInfo() });
+    app.get('/api/user/me', (req: Request, res: Response) => {
+        const auth = getAuth(req);
+        if (!auth) {
+            return res.status(401).json({ ok: false, error: 'Unauthorized' });
+        }
+        if (auth.role === 'admin') {
+            const info = adminStore.getAdminInfo();
+            return res.json({
+                ok: true,
+                data: {
+                    id: 'admin',
+                    username: info.username,
+                    role: 'admin',
+                    mustChangePassword: info.mustChangePassword === true,
+                },
+            });
+        }
+        const user = userStore.findById(auth.userId);
+        if (!user) {
+            return res.status(401).json({ ok: false, error: '账号不存在或已被删除', errorType: 'user_removed' });
+        }
+        return res.json({
+            ok: true,
+            data: {
+                id: user.id,
+                username: user.username,
+                role: 'user',
+                mustChangePassword: user.mustChangePassword === true,
+                expiresAt: user.expiresAt,
+            },
+        });
     });
 }
 

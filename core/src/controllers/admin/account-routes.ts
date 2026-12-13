@@ -28,6 +28,7 @@ const {
     getAuth,
     isAdmin,
     createAdminRequired,
+    scopedAccounts,
 } = require('./middleware');
 
 /** 账号列表对外投影：只下发「能否免扫码续期」的判定结果与续期账本，不下发凭证明文。 */
@@ -77,6 +78,11 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
     app.get('/api/accounts', (req: Request, res: Response) => {
         try {
             const data = ctx.provider.getAccounts();
+            // 多用户隔离：普通用户只能看到自己名下的账号，管理员看全部。
+            const visible = scopedAccounts(ctx, req);
+            const scoped = Array.isArray(data && data.accounts) && visible.length !== (data.accounts || []).length
+                ? { ...data, accounts: visible }
+                : { ...data, accounts: visible };
             // 只把「能不能免扫码恢复」的判定结果发给浏览器，不下发长效凭证明文。
             // 两个口径都要发：wxPreflightSupported = 能滚 token（wxid + refreshtoken），
             // wxCanRecover = 掉线后能免扫码换 Code（再加上只有 loginBuffer 的情况），
@@ -87,7 +93,7 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
             const { getPreflightStatsSnapshot } = require('../../services/preflight-stats');
             res.json({
                 ok: true,
-                data: toPublicAccountsPayload(data, hasWxCredential, getPreflightStatsSnapshot(), canRecoverAccount),
+                data: toPublicAccountsPayload(scoped, hasWxCredential, getPreflightStatsSnapshot(), canRecoverAccount),
             });
         } catch (e: any) {
             handleApiError(res, e);
