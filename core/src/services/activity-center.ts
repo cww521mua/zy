@@ -596,6 +596,11 @@ const travelService = createTravelService({
     itemDto,
     businessError,
     serializeMutation,
+    // 明信片持卡回包（GetFriendCardCounts）只有 uid，没有昵称：缺名字时回退到好友列表。
+    // 好友列表自己会合并同优先级请求，这里按低优先级取，不抢巡田/活动的通道。
+    getFriendList: (forceSync: boolean, priority: 'low' | 'normal') => (
+        require('./friend/api').getAllFriends(forceSync, priority)
+    ),
 });
 
 module.exports = {
@@ -657,10 +662,12 @@ module.exports = {
     importYishuHuanfuShareKey: yishuHuanfuService.importYishuHuanfuShareKey,
     forgetYishuHuanfuShareKey: yishuHuanfuService.forgetYishuHuanfuShareKey,
     getTravelActivity: travelService.getTravelActivity,
+    getTravelTrip: travelService.getTravelTrip,
+    getTravelMemory: travelService.getTravelMemory,
+    getTravelInvites: travelService.getTravelInvites,
     placeTravelItem: travelService.placeTravelItem,
     sendTravelInvite: travelService.sendTravelInvite,
     acceptTravelInvite: travelService.acceptTravelInvite,
-    refuseTravelInvite: travelService.refuseTravelInvite,
     claimTravelInitialItem: travelService.claimTravelInitialItem,
     claimTravelLetter: travelService.claimTravelLetter,
     claimTravelSettle: travelService.claimTravelSettle,
@@ -669,6 +676,14 @@ module.exports = {
     /** 明信片：碎片解锁 + 好友持卡查询（CardBookService） */
     unlockTravelCard: travelService.unlockTravelCard,
     getTravelCardHolders: travelService.getTravelCardHolders,
+    /** 明信片社交：收件箱 / 赠卡 / 求卡 / 收赠卡 / 同意 / 谢绝 / 标已读 */
+    getTravelCardInbox: travelService.getTravelCardInbox,
+    giftTravelCard: travelService.giftTravelCard,
+    requestTravelCard: travelService.requestTravelCard,
+    claimTravelCardGift: travelService.claimTravelCardGift,
+    agreeTravelCardRequest: travelService.agreeTravelCardRequest,
+    declineTravelCardRequest: travelService.declineTravelCardRequest,
+    markTravelCardsRead: travelService.markTravelCardsRead,
     withdrawTravelDog: travelService.withdrawTravelDog,
     deployTravelDog: travelService.deployTravelDog,
     getTravelMap: travelService.getTravelMap,

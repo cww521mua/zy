@@ -24,7 +24,6 @@ const { checkDailyShareStatus, getShareDailyState } = require('../services/share
 const { refreshActivityWindows } = require('../services/activity-windows');
 const { createSolarCalendarAutomation, isSolarCalendarAutomationEnabled, SOLAR_CALENDAR_CHECK_INTERVAL_MS } = require('../services/solar-calendar-auto');
 const { isRareShopAutomationEnabled } = require('../services/rare-shop-auto');
-const { startYishuTimer } = require('../services/yishuhuanfu-auto');
 const { startCloseFriendTimer } = require('../services/close-friend-auto');
 const { startTravelTimer } = require('../services/travel-auto');
 const { resetSessionGains, recordOperation, initStatsWithPersistence, saveStats } = require('../services/stats');
@@ -644,7 +643,6 @@ function startBusinessLoops(): void {
     startMysteryShopTimer();
     startRareShopTimer();
     startSolarCalendarTimer();
-    startYishuTimer(workerScheduler, () => loginReady);
     startCloseFriendTimer(workerScheduler, () => loginReady);
     startTravelTimer(workerScheduler, () => loginReady);
 }
@@ -796,7 +794,6 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {
                 });
             }
             startSolarCalendarTimer();
-            startYishuTimer(workerScheduler, () => loginReady);
             startCloseFriendTimer(workerScheduler, () => loginReady);
             startTravelTimer(workerScheduler, () => loginReady);
         }
@@ -1115,6 +1112,9 @@ function onKickout(payload: any): void {
  * 已经自己拿了 runExclusiveAutomationTask，外层这层锁只对写操作有意义。
  */
 const READ_ONLY_PANEL_METHODS: ReadonlySet<string> = new Set([
+    'getDecorState',
+    'getPetShop',
+    'getPetDecor',
     'getSchedulers',
     'getAnalytics',
     'getLands',
@@ -1152,10 +1152,14 @@ const READ_ONLY_PANEL_METHODS: ReadonlySet<string> = new Set([
     'getPetDiaryRecords',
     'getPetDiaryFriend',
     'getTravelActivity',
+    'getTravelTrip',
+    'getTravelMemory',
+    'getTravelInvites',
     'getTravelMap',
     'getTravelDiaries',
     'getTravelPass',
     'getTravelCardHolders',
+    'getTravelCardInbox',
     'getWeatherFriends',
     'getAutumnActivity',
     'getMugeActivity',
@@ -1510,6 +1514,15 @@ async function handleApiCall(msg: any): Promise<void> {
                 case 'getTravelActivity':
                     result = await require('../services/activity-center').getTravelActivity();
                     break;
+                case 'getTravelTrip':
+                    result = await require('../services/activity-center').getTravelTrip();
+                    break;
+                case 'getTravelMemory':
+                    result = await require('../services/activity-center').getTravelMemory();
+                    break;
+                case 'getTravelInvites':
+                    result = await require('../services/activity-center').getTravelInvites();
+                    break;
                 case 'getTravelMap':
                     result = await require('../services/activity-center').getTravelMap();
                     break;
@@ -1530,9 +1543,6 @@ async function handleApiCall(msg: any): Promise<void> {
                     break;
                 case 'acceptTravelInvite':
                     result = await require('../services/activity-center').acceptTravelInvite(undefined, args[0]);
-                    break;
-                case 'refuseTravelInvite':
-                    result = await require('../services/activity-center').refuseTravelInvite(undefined, args[0]);
                     break;
                 case 'claimTravelInitialItem':
                     result = await require('../services/activity-center').claimTravelInitialItem();
@@ -1559,6 +1569,28 @@ async function handleApiCall(msg: any): Promise<void> {
                     break;
                 case 'getTravelCardHolders':
                     result = await require('../services/activity-center').getTravelCardHolders(args[0]);
+                    break;
+                case 'getTravelCardInbox':
+                    result = await require('../services/activity-center').getTravelCardInbox();
+                    break;
+                // 明信片社交：赠卡 / 求卡 / 收取赠卡 / 同意 / 谢绝 / 标已读（CardBookService）
+                case 'giftTravelCard':
+                    result = await require('../services/activity-center').giftTravelCard(undefined, args[0], args[1]);
+                    break;
+                case 'requestTravelCard':
+                    result = await require('../services/activity-center').requestTravelCard(undefined, args[0], args[1]);
+                    break;
+                case 'claimTravelCardGift':
+                    result = await require('../services/activity-center').claimTravelCardGift(undefined, args[0]);
+                    break;
+                case 'agreeTravelCardRequest':
+                    result = await require('../services/activity-center').agreeTravelCardRequest(undefined, args[0]);
+                    break;
+                case 'declineTravelCardRequest':
+                    result = await require('../services/activity-center').declineTravelCardRequest(undefined, args[0]);
+                    break;
+                case 'markTravelCardsRead':
+                    result = await require('../services/activity-center').markTravelCardsRead(undefined, args[0]);
                     break;
                 case 'redeemGiftCode':
                     result = await require('../services/giftcode').redeemGiftCode(args[0]);
@@ -1683,6 +1715,29 @@ async function handleApiCall(msg: any): Promise<void> {
                 case 'getSchedulers':
                     result = getSchedulerRegistrySnapshot();
                     break;
+                case 'getDecorState':
+                    result = await require('../services/skin-shop').getDecorState();
+                    break;
+                case 'getPetShop':
+                    result = await require('../services/skin-shop').getPetShop();
+                    break;
+                case 'getPetDecor':
+                    result = await require('../services/skin-shop').getPetDecor();
+                    break;
+                case 'equipSkin': {
+                    const skinId = Number(args && args[0]) || 0;
+                    const slotType = Number(args && args[1]) || 0;
+                    result = await require('../services/skin-shop').equipSkin(skinId, slotType);
+                    break;
+                }
+                case 'buyShopGoods': {
+                    const shopId = Number(args && args[0]) || 0;
+                    const goodsId = Number(args && args[1]) || 0;
+                    const price = Number(args && args[2]) || 0;
+                    const buyNum = Number(args && args[3]) || 0;
+                    result = await require('../services/skin-shop').buyShopGoods(shopId, goodsId, price, buyNum);
+                    break;
+                }
                 default:
                     error = 'Unknown method';
                 }
