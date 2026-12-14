@@ -221,6 +221,7 @@ function createDataProvider(options) {
         operateShareRewardActivity: (accountRef, activityId, action, input) => callWorkerApi(resolveAccountRefId(accountRef), 'operateShareRewardActivity', activityId, action, input),
         getAutumnActivity: (accountRef, key) => callWorkerApi(resolveAccountRefId(accountRef), 'getAutumnActivity', key),
         operateAutumnActivity: (accountRef, key, action, input) => callWorkerApi(resolveAccountRefId(accountRef), 'operateAutumnActivity', key, action, input),
+        listYishuHuanfuShareKeys: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'listYishuHuanfuShareKeys'),
         getPropsShop: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'getPropsShop'),
         getDecorState: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'getDecorState'),
         getPetShop: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'getPetShop'),

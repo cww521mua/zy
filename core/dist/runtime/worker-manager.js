@@ -7,10 +7,6 @@ const { accountSessionKey, findAccountSession, listHostedSessions, stopHostedAcc
 const { getRuntimePaths } = require('../config/runtime-paths');
 const path = require('node:path');
 const DEFAULT_API_CALL_TIMEOUT_MS = 10000;
-// 掉线后先用原 Code 把账号进程重启一次，试不动才发下线提醒交人工。
-const DEFAULT_CODE_RETRY_DELAY_MS = 3000;
-// 同一个 Code 在这个窗口内只试一次，避免网络抖动变成反复登录风暴。
-const DEFAULT_CODE_RETRY_MIN_INTERVAL_MS = 600000;
 // 好友现场天气需要逐个 Enter/Leave，单批最多 5 位好友；
 // 好友列表只读缓存或拉一次名单，给的余量少一些。
 const API_CALL_TIMEOUTS_MS = {
@@ -28,44 +24,9 @@ const API_CALL_TIMEOUTS_MS = {
     clearRanchIllustratedNew: 40000,
 };
 function createWorkerManager(options) {
-    const { fork, WorkerThread, runtimeMode = 'thread', processRef, mainEntryPath, workerScriptPath, workers, globalLogs, log, addAccountLog, normalizeStatusForPanel, buildConfigSnapshotForAccount, getOfflineAutoDeleteMs, triggerOfflineReminder, sendConfiguredPush, addOrUpdateAccount, deleteAccount, onStatusSync, onWorkerLog, codeRetryDelayMs = DEFAULT_CODE_RETRY_DELAY_MS, codeRetryMinIntervalMs = DEFAULT_CODE_RETRY_MIN_INTERVAL_MS, onAccountOffline, } = options;
-    function notifyOffline(accountId, accountName, reason) {
-        if (typeof onAccountOffline !== 'function')
-            return;
-        try {
-            onAccountOffline(accountId, accountName, reason);
-        }
-        catch {
-            // 保活回调失败不能影响账号停止流程
-        }
-    }
+    const { fork, WorkerThread, runtimeMode = 'thread', processRef, mainEntryPath, workerScriptPath, workers, globalLogs, log, addAccountLog, normalizeStatusForPanel, buildConfigSnapshotForAccount, getOfflineAutoDeleteMs, triggerOfflineReminder, sendConfiguredPush, onOperationEvent, addOrUpdateAccount, deleteAccount, onStatusSync, onWorkerLog, } = options;
     const managerScheduler = createScheduler('worker_manager');
     const useThreadRuntime = runtimeMode === 'thread' && !processRef.pkg && typeof WorkerThread === 'function';
-    // 每个账号记一次「用哪个 Code 试过重启、什么时候试的」。这里必须放在 manager 而不是 worker 上：
-    // 重启会把 workers[accountId] 整个换成新对象，挂在 worker 上的标记跟着就没了。
-    const codeRetryStates = new Map();
-    /**
-     * 能不能拿原 Code 再试一次。只认「会话已经建立起来、之后被外侧拆掉」这一类掉线：
-     * 握手阶段就被拒（400 / phase=connecting）说明 Code 本身无效，重发只会再吃一个 400；
-     * 被别的终端踢掉走的是 account_kicked，重试等于和真人抢登录；
-     * 心跳判死（heartbeat_timeout）也不试——这种掉线服务端已经把会话作废了，
-     * 2026-10-22 三次实测全是拿原 Code 撞一个 400，等于白跑一轮还多占一次登录名额。
-     */
-    function shouldRetryWithStoredCode(accountId, account, phase, handshakeCode, source) {
-        if (phase !== 'online')
-            return false;
-        if (handshakeCode === 400)
-            return false;
-        if (source === 'heartbeat_timeout')
-            return false;
-        const code = String(account && account.code ? account.code : '');
-        if (!code)
-            return false;
-        const rec = codeRetryStates.get(accountId);
-        if (rec && rec.code === code && Date.now() - rec.at < codeRetryMinIntervalMs)
-            return false;
-        return true;
-    }
     const managed = Boolean(processRef.env.FARM_SESSION_SOCKET);
     const tracker = managed && !useThreadRuntime ? new BackendChildTracker(path.join(getRuntimePaths().runtimeDir, 'backend-children.json')) : null;
     let shuttingDown = false;
@@ -136,9 +97,6 @@ function createWorkerManager(options) {
             name: account.name,
             nick: account.nick || '',
             avatar: account.avatar || '',
-            // 掉线自动重试用的是这份快照（原 Code），不是账本里可能已被改过的最新对象；
-            // 真换了新 Code 会走 restartWorker→startWorker，引用自然跟着换新。
-            accountRef: account,
             stopping: false,
             disconnectedSince: 0,
             autoDeleteTriggered: false,
@@ -205,9 +163,6 @@ function createWorkerManager(options) {
     }
     function stopWorker(accountId) {
         const worker = workers[accountId];
-        // 面板上的手动停止 / 删除账号都要作废待执行的原 Code 重试，
-        // 否则 3 秒后会把用户刚停掉（甚至删掉）的账号又拉起来。
-        managerScheduler.clear(`code_retry_${accountId}`);
         if (!worker)
             return;
         const proc = worker.process;
@@ -460,7 +415,6 @@ function createWorkerManager(options) {
             });
             addAccountLog('kickout_stop', `账号 ${worker.name} 被踢下线，已自动停止`, accountId, worker.name, { reason, reasonCode, diagnostics });
             stopWorker(accountId);
-            notifyOffline(accountId, worker.name, `kickout:${reason}`);
         }
         else if (msg.type === 'account_disconnected') {
             if (worker.terminalHandled)
@@ -482,29 +436,6 @@ function createWorkerManager(options) {
                 }
                 worker.requests.clear();
             }
-            // 先用原 Code 重启试一次，这一次不发下线提醒——提醒的语义是「需要人工」，
-            // 真试不动了再走下面的老路径发。
-            if (!worker.stopping && shouldRetryWithStoredCode(accountId, worker.accountRef, phase, code, source)) {
-                const retryAccount = worker.accountRef;
-                const retryCode = String(retryAccount.code || '');
-                codeRetryStates.set(accountId, { code: retryCode, at: Date.now() });
-                log('系统', `账号 ${worker.name} 连接已断开，先用原 Code 重启试一次 (source=${source}, code=${code}, phase=${phase})`, {
-                    accountId: String(accountId),
-                    accountName: worker.name,
-                    source,
-                    code,
-                    phase,
-                });
-                addAccountLog('disconnect_retry', `账号 ${worker.name} 连接已断开，先用原 Code 重启试一次`, accountId, worker.name, { source, code, reason, phase });
-                stopWorker(accountId);
-                managerScheduler.setTimeoutTask(`code_retry_${accountId}`, codeRetryDelayMs, () => {
-                    if (workers[accountId])
-                        return;
-                    log('系统', `账号 ${worker.name} 用原 Code 重启`, { accountId: String(accountId), accountName: worker.name });
-                    restartWorker(retryAccount);
-                });
-                return;
-            }
             log('系统', `账号 ${worker.name} 连接已断开，已停止运行并等待 Helper 刷新 Code 或重新扫码`, {
                 accountId: String(accountId),
                 accountName: worker.name,
@@ -522,7 +453,6 @@ function createWorkerManager(options) {
             });
             addAccountLog('disconnect_stop', `账号 ${worker.name} 连接已断开，已停止运行并等待 Helper 刷新 Code 或重新扫码`, accountId, worker.name, { source, disconnectCode: code, reason, phase, connectionId: Number(msg.connectionId) || 0, diagnostics: msg.diagnostics || null });
             stopWorker(accountId);
-            notifyOffline(accountId, worker.name, `disconnect:${source}:${phase}:${code}`);
         }
         else if (msg.type === 'api_response') {
             const { id, result, error } = msg;
@@ -599,6 +529,16 @@ function createWorkerManager(options) {
             })).catch((e) => {
                 log('错误', `事件提醒发送异常: ${e && e.message ? e.message : e}`);
             });
+        }
+        else if (msg.type === 'operation_event') {
+            if (typeof onOperationEvent === 'function') {
+                onOperationEvent({
+                    accountId: String(msg.accountId || accountId || ''),
+                    type: String(msg.opType || ''),
+                    count: Number(msg.count) || 0,
+                    scene: msg.scene === 'ranch' ? 'ranch' : 'farm',
+                });
+            }
         }
         else if (msg.type === 'known_friend_gid_remove') {
             const { getKnownFriendGids, setKnownFriendGids } = require('../models/store');

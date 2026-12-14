@@ -1,0 +1,1 @@
+{"version":3,"file":"constants.js","sourceRoot":"","sources":["../../../src/services/wx-login/constants.ts"],"names":[],"mappings":";;;AAIA,oCAGC;AALY,QAAA,aAAa,GAAG,oBAAoB,CAAC;AAElD,SAAgB,YAAY,CAAC,QAAiB;IAC5C,MAAM,KAAK,GAAG,MAAM,CAAC,QAAQ,IAAI,EAAE,CAAC,CAAC,IAAI,EAAE,CAAC,WAAW,EAAE,CAAC;IAC1D,OAAO,KAAK,KAAK,IAAI,IAAI,KAAK,KAAK,QAAQ,CAAC;AAC9C,CAAC"}

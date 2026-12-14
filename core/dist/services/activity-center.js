@@ -630,5 +630,6 @@ module.exports = {
     getTravelDiaries: travelService.getTravelDiaries,
     getTravelPass: travelService.getTravelPass,
     claimTravelPass: travelService.claimTravelPass,
+    listYishuHuanfuShareKeys: yishuHuanfuService.listYishuHuanfuShareKeys,
 };
 //# sourceMappingURL=activity-center.js.map

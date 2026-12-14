@@ -106,6 +106,8 @@ export interface QuietHoursConfig {
     continueFarm: boolean;
 }
 export interface AccountConfig {
+    /** 每账号独立设备信息，避免多账号同设备被风控。 */
+    deviceInfo?: DeviceInfo;
     automation: AutomationConfig;
     plantingStrategy: PlantingStrategy;
     preferredSeedId: number;
@@ -187,11 +189,38 @@ export interface QqBotPushConfig {
 export interface UIConfig {
     theme: 'light' | 'dark';
 }
+export interface PushTarget {
+    id: string;
+    label: string;
+    /** 'admin' 表示管理员；其余为 user-store 的用户 id。 */
+    ownerId: string;
+    endpoint: string;
+    enabled: boolean;
+}
+export interface WxKickoutReloginConfig {
+    enabled: boolean;
+    /** 0 = 使用 5min → 30min → 1h → 3h 的递增退避。 */
+    delayMinutes: number;
+    /** 每日自动连回上限；0 = 不限次数，同时取消连续失败熔断。 */
+    dailyLimit: number;
+    /** 自定义延迟的绝对有效期 ISO 时间；空串 = 一直生效。 */
+    validUntil: string;
+}
 export interface LoginSettings {
     wechatQrLogin: boolean;
     qqQrLogin: boolean;
     napCatEndpoint: string;
     napCatSignature: string;
+    /** QQ 自动抓包登录开关，接口地址指向 qq-capture 网关 */
+    qqCaptureEnabled: boolean;
+    qqCaptureApiUrl: string;
+    announcementEnabled: boolean;
+    announcementContent: string;
+    qqGroupEnabled: boolean;
+    qqGroup: string;
+    qqGroupLink: string;
+    /** 微信被踢自动连回设置 */
+    wxKickoutRelogin: WxKickoutReloginConfig;
 }
 export interface DeviceInfo {
     os: string;
@@ -237,6 +266,8 @@ export interface GlobalConfig {
     loginSettings: LoginSettings;
     offlineReminder: OfflineReminder;
     qqBotPush: QqBotPushConfig;
+    /** 管理员的 QQ 机器人推送目标（多用户隔离后按归属分组）。 */
+    pushTargets: PushTarget[];
     smtp: SmtpConfig;
     systemConfig: SystemConfig | null;
 }
