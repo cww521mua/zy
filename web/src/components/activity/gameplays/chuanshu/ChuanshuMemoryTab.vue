@@ -8,6 +8,8 @@ const props = defineProps<{
   /** 好友持卡缓存（cardId → 好友列表），由页面按需拉取 */
   cardHolders?: Record<string, TravelCardHolderDto[]>
   pending?: Record<string, boolean>
+  /** 藏品系统的操作在途 action（upgrade/display），空串表示空闲 */
+  collectionPending?: string
   /** memory = 明信片册/文创藏品；diary = 拆出来的游历日记页（结构共用，样式不必复制） */
   section?: 'memory' | 'diary'
 }>()
@@ -20,6 +22,10 @@ const emit = defineEmits<{
   'agree-request': [message: string]
   'decline-request': [message: string]
   'mark-read': [ids: string[]]
+  'claim-progress': [target: number]
+  'upgrade-collection': [item: TravelCollectionDto]
+  'display-collection': [item: TravelCollectionDto, displayed: boolean]
+  'reload-collections': []
 }>()
 
 /** 旅行纪念两个分册：明信片册 / 文创藏品（游戏里就是这两个 tab） */
@@ -437,7 +443,12 @@ function stars(count: number) {
           </div>
         </header>
         <ul class="rewards">
-          <li v-for="row in activity?.collection.rewards ?? []" :key="row.target" class="rewards__row">
+          <li
+            v-for="row in activity?.collection.rewards ?? []"
+            :key="row.target"
+            class="rewards__row"
+            :class="{ 'is-claimed': row.state === 'claimed', 'is-claimable': row.state === 'claimable' }"
+          >
             <span class="rewards__icon">{{ row.item.name.slice(0, 1) }}</span>
             <div class="rewards__text">
               <b>{{ row.item.name }}</b>
@@ -445,7 +456,15 @@ function stars(count: number) {
             </div>
             <div class="rewards__need">
               <b>{{ row.target }} 种</b>
-              <small>{{ row.state === 'claimable' ? '可领取' : '未达成' }}</small>
+              <small v-if="row.state === 'claimed'">已领取</small>
+              <button
+                v-else-if="row.state === 'claimable'"
+                type="button"
+                class="rewards__claim"
+                :disabled="!!pending?.claimBookProgress"
+                @click="emit('claim-progress', row.target)"
+              >{{ pending?.claimBookProgress ? '领取中' : '领取' }}</button>
+              <small v-else>未达成</small>
             </div>
           </li>
         </ul>
@@ -463,6 +482,7 @@ function stars(count: number) {
           </div>
           <div class="panel__stat">
             <b>{{ ownedCollections }}</b><i>/</i><span>{{ collections.length }} 件</span>
+            <button type="button" class="panel__refresh" :disabled="!!collectionPending" title="刷新藏品状态" @click="emit('reload-collections')">↻</button>
           </div>
         </header>
 
@@ -484,7 +504,11 @@ function stars(count: number) {
               <span v-else class="collect__mark">藏</span>
             </div>
             <b class="collect__name">{{ item.name }}</b>
-            <small class="collect__state">{{ item.owned ? (item.count > 1 ? `已收录 ×${item.count}` : '已收录') : '未收集' }}</small>
+            <small class="collect__state">
+              <template v-if="item.activated">{{ stars(item.starLevel || 1) }} · 已激活</template>
+              <template v-else-if="item.owned">已收集 · 待激活</template>
+              <template v-else>未收集</template>
+            </small>
           </article>
           <div v-if="!collections.length" class="empty">
             还没有藏品数据
@@ -525,6 +549,8 @@ function stars(count: number) {
             <div class="sview__tags">
               <span class="sview__tag">{{ pickedCard.city || '四川' }}</span>
               <span class="sview__tag sview__tag--soft">{{ pickedCard.owned ? '已收录' : '未收录' }}</span>
+              <!-- 自己的持有张数来自卡册回包（GetCardBook，权威来源），背包兜底 -->
+              <span v-if="pickedCard.owned" class="sview__tag sview__tag--hold">自己持有 {{ pickedCard.count }} 张</span>
             </div>
             <h3>{{ pickedCard.name }}</h3>
             <p class="sview__desc">
@@ -587,12 +613,18 @@ function stars(count: number) {
                 </span>
               </button>
             </div>
-            <p class="share__tip">
-              <template v-if="holders.length">
-                {{ holders.length }} 位好友持有这张卡 ·
-              </template>
-              重复卡赠出后自己仍保留一张
-            </p>
+            <div class="share__tip">
+              <!-- 自己的持有数来自卡册（GetCardBook）；好友持卡数来自服务器 GetFriendCardCounts，
+                   但服务端不按卡区分、多数账号只下发可交易位，故只数 count>0 的真实持有者。 -->
+              <p>自己持有 {{ pickedCard.count }} 张<template v-if="askRows.length"> · 服务器返回 {{ askRows.length }} 位好友持有这张卡</template></p>
+              <!-- 把两个入口的禁用原因直接写出来，按钮灰着也知道为什么 -->
+              <p class="share__why">
+                赠送：{{ giftBlocked() || `自己留 1 张后可赠出（今日剩 ${quota?.giveLeft ?? 0} 次）` }}
+              </p>
+              <p class="share__why">
+                索要：{{ askBlocked() || `向持有这张卡的好友索要（今日剩 ${quota?.askLeft ?? 0} 次）` }}
+              </p>
+            </div>
 
             <!-- 收件箱：好友赠来的卡与好友发起的求卡。没有消息时整块隐藏 -->
             <div v-if="inbox.length" class="inbox">
@@ -654,12 +686,13 @@ function stars(count: number) {
           >
             <img v-if="pickedCollection.image" :src="travelAsset(pickedCollection.image)" alt="">
             <span v-else class="collect__mark">藏</span>
-            <span class="sview__star">{{ stars(pickedCollection.rarity) }}</span>
+            <span class="sview__star">{{ stars(pickedCollection.starLevel || (pickedCollection.activated ? 1 : pickedCollection.rarity)) }}</span>
           </div>
           <div class="sview__body">
             <div class="sview__tags">
               <span class="sview__tag">{{ pickedCollection.series || '蜀不胜数' }}</span>
-              <span class="sview__tag sview__tag--soft">{{ pickedCollection.owned ? '已收录' : '未收集' }}</span>
+              <span class="sview__tag sview__tag--soft">{{ pickedCollection.activated ? '已激活' : pickedCollection.owned ? '已收集' : '未收集' }}</span>
+              <span v-if="pickedCollection.displayed" class="sview__tag sview__tag--active">展示中</span>
             </div>
             <h3>{{ pickedCollection.name }}</h3>
             <p v-if="pickedCollection.effectDesc" class="sview__effect">
@@ -673,15 +706,39 @@ function stars(count: number) {
                 <dt>获取途径</dt>
                 <dd>{{ pickedCollection.wayDesc || '川蜀旅途中随机获得' }}</dd>
               </div>
-              <div>
-                <dt>陈列位置</dt>
-                <dd>珍藏室 · {{ pickedCollection.series || '蜀不胜数' }}系列</dd>
-              </div>
               <div v-if="pickedCollection.owned">
                 <dt>持有数量</dt>
                 <dd>{{ pickedCollection.count }} 件</dd>
               </div>
+              <div v-if="pickedCollection.activated">
+                <dt>当前星级</dt>
+                <dd>{{ pickedCollection.starLevel || 1 }} / {{ pickedCollection.maxStarLevel || 5 }}</dd>
+              </div>
+              <div v-if="pickedCollection.nextStarCosts?.length">
+                <dt>{{ pickedCollection.activated ? '升星材料' : '激活材料' }}</dt>
+                <dd class="sview__costs">
+                  <span v-for="cost in pickedCollection.nextStarCosts" :key="cost.itemId">{{ cost.name }} ×{{ cost.count }}</span>
+                </dd>
+              </div>
             </dl>
+            <!-- 藏品操作：有副本且满足条件时激活/升星，激活后可展示/取消展示 -->
+            <div v-if="pickedCollection.owned" class="sview__actions">
+              <button
+                type="button"
+                class="sview__action sview__action--primary"
+                :disabled="!!collectionPending || !pickedCollection.canUpgrade"
+                :title="!pickedCollection.canUpgrade ? '藏品副本不足或未满足解锁条件' : ''"
+                @click="emit('upgrade-collection', pickedCollection)"
+              >{{ collectionPending === 'upgrade' ? '处理中' : pickedCollection.activated ? `升星 ${pickedCollection.starLevel || 1}→${(pickedCollection.starLevel || 1) + 1}` : '激活' }}</button>
+              <button
+                v-if="pickedCollection.activated"
+                type="button"
+                class="sview__action"
+                :disabled="!!collectionPending"
+                @click="emit('display-collection', pickedCollection, !pickedCollection.displayed)"
+              >{{ collectionPending === 'display' ? '处理中' : pickedCollection.displayed ? '取消展示' : '展示' }}</button>
+            </div>
+            <p v-else class="sview__hint">还没有这件藏品，川蜀旅途中获得后可激活。</p>
           </div>
         </div>
       </div>
@@ -923,6 +980,28 @@ function stars(count: number) {
   font-size: 12px;
   color: var(--ui-muted);
 }
+.panel__refresh {
+  margin-left: 8px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--ui-muted);
+  background: var(--ui-surface-solid);
+  cursor: pointer;
+}
+.panel__refresh:hover:not(:disabled) {
+  color: var(--ui-primary);
+  border-color: var(--ui-primary);
+}
+.panel__refresh:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .hint {
   margin: 10px 0 0;
   font-size: 11px;
@@ -1108,6 +1187,35 @@ function stars(count: number) {
 .rewards__need small {
   font-size: 10.5px;
   color: var(--ui-subtle);
+}
+/* 图鉴进度奖励三态：已领绿、可领高亮、未达成灰 */
+.rewards__row.is-claimed .rewards__need small {
+  color: var(--ui-primary);
+  font-weight: 700;
+}
+.rewards__row.is-claimed .rewards__icon {
+  color: #fff;
+  border-color: var(--ui-primary);
+  background: var(--ui-primary);
+}
+.rewards__claim {
+  min-width: 42px;
+  padding: 2px 9px;
+  border: 1px solid var(--ui-primary);
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--ui-primary);
+  cursor: pointer;
+  transition: filter 0.15s ease;
+}
+.rewards__claim:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.rewards__claim:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .diary-empty {
   display: flex;
@@ -1366,6 +1474,9 @@ function stars(count: number) {
   gap: 8px;
   flex: 1;
   min-width: 0;
+  /* 手机端弹层是 column 布局：flex 子项默认 min-height:auto 无法收缩，
+     文字区会被大图挤出可视区（表现为“图片盖住文字”）。设 0 才能正常内部滚动。 */
+  min-height: 0;
   padding: 22px 22px 20px;
   overflow-y: auto;
 }
@@ -1383,6 +1494,53 @@ function stars(count: number) {
 .sview__tag--soft {
   color: var(--ui-muted);
   background: var(--ui-surface-soft);
+}
+.sview__tag--hold {
+  color: var(--chuanshu-accent, #c96a35);
+  background: color-mix(in srgb, var(--chuanshu-accent, #c96a35) 12%, transparent);
+}
+.sview__tag--active {
+  color: #fff;
+  background: var(--ui-primary);
+}
+.sview__costs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.sview__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.sview__action {
+  flex: 1;
+  padding: 8px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ui-ink);
+  background: var(--ui-surface-solid);
+  cursor: pointer;
+  transition: filter 0.15s ease;
+}
+.sview__action--primary {
+  color: #fff;
+  border-color: var(--ui-primary);
+  background: var(--ui-primary);
+}
+.sview__action:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.sview__action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.sview__hint {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  color: var(--ui-subtle);
 }
 .sview__body h3 {
   margin: 2px 0 0;
@@ -1436,12 +1594,23 @@ function stars(count: number) {
   from { opacity: 0; transform: translateY(8px) scale(0.985); }
 }
 @media (max-width: 640px) {
+  /* 手机端卡片宽度用 100%（=100vw-40px，扣掉弹层左右各 20px padding），
+     不再超出 grid 容器 → place-items:center 能真正居中、不偏右；文字也不挤 */
   .sview__card {
     flex-direction: column;
-  }
-  .sview__art {
     width: 100%;
-    height: 190px;
+  }
+  /* 文创藏品：原图仅 100×100，用约 160px 方图居中，避免铺满时过高又发糊 */
+  .sview__art {
+    width: min(160px, 42%);
+    height: auto;
+    aspect-ratio: 1 / 1;
+    align-self: center;
+    margin-inline: auto;
+  }
+  .sview__art img {
+    width: 100%;
+    height: 100%;
   }
 }
 /* 明信片详情：竖版卡面 + 碎片进度 + 好友持卡 */
@@ -1465,7 +1634,7 @@ function stars(count: number) {
 .sview__art--card img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   filter: none;
 }
 .sview__art--card.is-locked img {
@@ -1634,6 +1803,12 @@ function stars(count: number) {
   font-size: 10.5px;
   line-height: 1.6;
   color: var(--ui-subtle);
+}
+.share__tip p {
+  margin: 0;
+}
+.share__why {
+  color: var(--ui-muted);
 }
 .holders__head {
   display: flex;
@@ -1923,9 +2098,15 @@ function stars(count: number) {
   color: var(--ui-subtle);
 }
 @media (max-width: 640px) {
-  .sview__card--card .sview__art {
+  /* 明信片册：卡片宽度 100%（=100vw-40px），不超出弹层 padding → 真正居中不偏右 */
+  .sview__card--card {
     width: 100%;
-    aspect-ratio: 16 / 10;
+  }
+  .sview__card--card .sview__art {
+    width: min(150px, 40%);
+    aspect-ratio: 3 / 4;
+    align-self: center;
+    margin-inline: auto;
   }
 }
 
